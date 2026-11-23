@@ -1,0 +1,69 @@
+site_name: VLM-BToM
+site_description: A VLM supplies the parts of a Bayesian theory-of-mind model; code does the inference.
+docs_dir: website          # docs/ holds the proposal archive
+theme:
+  name: material
+  font: false
+  features:
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - scheme: slate
+      toggle: {icon: material/weather-sunny, name: Light mode}
+extra_css:
+  - stylesheets/tables.css
+markdown_extensions:
+  - admonition
+  - attr_list
+  - pymdownx.superfences
+  - pymdownx.tasklist:
+      custom_checkbox: true
+plugins:
+  - search
+  - i18n:
+      docs_structure: suffix          # page.md = English, page.zh.md = Chinese
+      languages:
+        - locale: en
+          name: English
+          default: true
+          build: true
+        - locale: zh
+          name: 中文
+          build: true
+          nav_translations:
+            Overview: 概览
+            Proposal: 项目说明
+            Setup: 环境配置
+            Running experiments: 运行实验
+            Code: 代码
+            Method: 方法
+            Pipeline: 流程
+            Tasks and data: 任务与数据
+            Scene reading: 场景读取
+            Per-task packages: 各任务软件包
+            Quantity code: 可执行测量函数
+            Format choice: 表征格式选择
+            Bayesian inference: 贝叶斯推断
+            Representation: 表征
+            Measuring tools and scoring: 测量工具与评分
+            VLM client and configuration: VLM 客户端与配置
+nav:
+  - Overview: index.md
+  - Setup: setup.md
+  - Running experiments: experiments.md
+  - Code:
+      - Overview: code/overview.md
+      - Pipeline: code/pipeline.md
+      - Tasks and data: code/tasks.md
+      - Scene reading:
+          - Method: code/scene-reading.md
+          - Per-task packages: code/packages.md
+      - Representation: code/representation.md
+      - Quantity code: code/quantity-code.md
+      - Format choice: code/format-choice.md
+      - Bayesian inference: code/bayesian-inference.md
+      - Measuring tools and scoring: code/scoring.md
+      - VLM client and configuration: code/client.md
+  - Proposal: proposal.md

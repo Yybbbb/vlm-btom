@@ -1,0 +1,43 @@
+.md-typeset table:not([class]) {
+  min-width: 0;
+}
+
+.md-typeset td code {
+  overflow-wrap: anywhere;
+}
+
+.md-typeset pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+@media (max-width: 44em) {
+  .md-typeset table:not([class]) {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .md-typeset table:not([class]) :is(th, td) {
+    min-width: 0;
+    padding: .4em;
+    overflow-wrap: anywhere;
+  }
+
+  .md-typeset .highlight,
+  .md-typeset pre {
+    margin-inline: 0;
+  }
+
+  .md-typeset pre > code {
+    margin-inline: 0;
+    width: 100%;
+  }
+}
+
+@media (min-width: 44em) {
+  .md-typeset table:not([class]) :is(th, td) {
+    padding: .45em .75em;
+  }
+}

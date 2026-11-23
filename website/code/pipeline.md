@@ -1,0 +1,60 @@
+# Pipeline
+
+## Runner sequence
+
+`vlmbtom.commands.run_task`
+
+[Representation designs](representation.md)
+
+| Stage | Representation choice |
+| --- | --- |
+| Generate | One request per format and stimulus, with structural correction up to three attempts |
+| Read and rate | Sample each trial’s four selective schemas and everything, validate each record, rate each valid text by forced choice, average within trial and form |
+| Single-format comparison | Choose one format per trial for the comparison by agreement with `everything` and entry cost. Also compare form families by development fit. Repeat selection leaving each trial out. Read the full-fit winner again with thinking |
+| Run | `--designs format_choice` or `--designs quantity_code` restricts the comparison. Default includes both |
+
+| Tool | Default inputs |
+| --- | --- |
+| `forced_choice` | Cache-only frames baseline, scene text and every candidate text. |
+
+The task runner saves direct ratings. For quantity code, average the usable proposal ratings within each trial and question.
+
+Use the same model for both runs. After preparing the reader inputs, generate the format choices, ratings and readings, then run inference. Replace `<task>` with the task ID.
+
+```sh
+uv run --no-sync python -m vlmbtom.commands.run_task <task> --scenes reader --designs format_choice --send-baseline-requests
+uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
+```
+
+| Saved-reading stage | Inputs and outputs |
+| --- | --- |
+| Predict | Mix reading posteriors within each format and give every available format equal mass. The picked comparison uses the saved direct-answer choice. The equal-priors comparison reuses proposed states and likelihoods. |
+| Direct comparisons | Mix saved direct ratings or request numeric answers with thinking on each text. Both use the same reading and format weights. |
+| Fit and evaluate | Report γ = 1 and fitted γ for Bayesian rows. Development uses leave-one-trial-out fits; held-out uses all development trials. Compare predictions with participant means per question and pooled, with coverage and Wu outcome strata. |
+| Inspect judgments | `states.json` stores state text, priors and scale answers. `likelihoods.json` keeps judgments by format, trial, state group and reading. In `direct_thinking.json`, readings are indexed by format, trial position in ids, then reading position, with [answers, error] for each. `coverage.json` lists unavailable formats by trial and their counts. |
+| Check choices | `choices.json` maps trial IDs to saved format choices. `sharpness.json` gives each Bayesian row’s fitted γ in trial order. |
+
+Inference reads `representation/choices/format_choice.json` and writes to `outputs/models/<model>/<task>/mental_states/`. `--ratings-file` overrides only the baseline ratings. Use `--candidates` and `--proposed-candidates` to limit formats. Both runners isolate `--trials` results under `subsets/<selection hash>/`. Inference uses `--output-dir` as its destination root when supplied.
+
+## VLM inputs {#inputs}
+
+| Input | What reaches the VLM |
+| --- | --- |
+| `frames` | Caption and evenly spaced pictures: up to 12 for Wu, eight for `baker1`, one otherwise. |
+| `scene_text` | Text description of the selected scene. |
+| `<design>/<candidate>` | Candidate text for this trial. |
+| `frames+quantity_code` | Optional. Stimulus pictures followed by the chosen candidate’s text. |
+
+## Scene sources
+
+| `--scenes` | Scenes | Writes to |
+| --- | --- | --- |
+| `reader` (default) | Wu reads frames inline. Other tasks load the task reader’s saved readings. | `outputs/models/<model>/<task>/` |
+| `truth` | Authored trial scene, using picture coordinates for the pirate task. | `outputs/models/<model>/<task>/truth_scenes/` |
+
+| Module | Entry points | Inputs → outputs |
+| --- | --- | --- |
+| `results.py` | `load_representations(task, source, *, format_candidates)` | Load surviving format texts, direct ratings and dropped attempts by trial ID. |
+| `results.py` | `save` | Write a complete JSON file before replacing the old one. Store signed infinities as strings. |
+
+[Commands and output file contents](../experiments.md)
