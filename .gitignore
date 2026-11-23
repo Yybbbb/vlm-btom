@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+.env
+# generated: VLM response cache and experiment outputs
+.cache/
+outputs/
+# model weights never go in the repo
+*.gguf
+site/
+# third-party repositories and datasets, downloaded separately
+data/external/
+tests/
+
+# Editor history copies (may hold copies of .env)
+.history/
