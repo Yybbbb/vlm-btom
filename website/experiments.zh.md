@@ -40,6 +40,19 @@ done
 | 2 | `for task in aboody1 aboody2 baker1; do cmd run_task "$task" --heldout --designs "$designs" --send-baseline-requests; done` |
 | 3 | `for task in aboody1 aboody2 baker1; do cmd infer_mental_states "$task" --heldout; done` |
 
+## 已保存的运行文件
+
+
+
+| 共享文件夹中的文件 | 本地仓库中的位置 |
+| --- | --- |
+| `README.md` | 共享文件夹说明 |
+| `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
+| `heldout_runs.jsonl` | `outputs/heldout_runs.jsonl` |
+| `cache/vlm_replies.sqlite` | `.cache/vlm_replies.sqlite` |
+
+放好回复缓存后，下节的命令可重放运行过程，无需发送请求。
+
 ## 仅缓存重放
 
 准备匹配的任务数据、已保存的读图记录，以及含所选模型和选项所需全部回复的数据库。选择图片基线时须包含两种选项顺序。

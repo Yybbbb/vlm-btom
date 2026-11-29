@@ -40,6 +40,19 @@ For `aboody1`, `aboody2` and `baker1`, pass `--heldout` to `read_scenes`, `run_t
 | 2 | `for task in aboody1 aboody2 baker1; do cmd run_task "$task" --heldout --designs "$designs" --send-baseline-requests; done` |
 | 3 | `for task in aboody1 aboody2 baker1; do cmd infer_mental_states "$task" --heldout; done` |
 
+## Saved runs
+
+
+
+| In the shared folder | In your checkout |
+| --- | --- |
+| `README.md` | Describes the shared folder |
+| `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
+| `heldout_runs.jsonl` | `outputs/heldout_runs.jsonl` |
+| `cache/vlm_replies.sqlite` | `.cache/vlm_replies.sqlite` |
+
+With the reply cache in place, the commands below repeat a run without sending requests.
+
 ## Cache-only replay
 
 Use the matching task data, saved reader records and a reply database containing all requests for the selected model and options, including both frame-baseline orders when frames are selected.

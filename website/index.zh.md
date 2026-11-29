@@ -5,3 +5,5 @@
 首次运行时，先配置[客户端](setup.zh.md)，再按[任务命令](experiments.zh.md)运行。
 
 [代码结构](code/overview.zh.md)列出六项被试任务对应的读图器、提示输入和评分函数。[项目说明](proposal.zh.md)介绍研究设计。
+
+
