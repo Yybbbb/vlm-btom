@@ -27,7 +27,7 @@
 
 ## 从图片到预测
 
-[完整运行与单个试次的流程图](pipeline.zh.md#flowcharts)
+[模型如何工作](pipeline.zh.md#flowcharts)
 
 直接评分程序比较图片、场景文本和候选表征。[表征说明](representation.zh.md)介绍各设计何时提出及填写条目。各任务的读图器重建刺激材料，共用的评分与评估程序比较模型和被试回答。
 

@@ -1,101 +1,38 @@
 # 流程
 
-## 流程图 {#flowcharts}
+## 模型如何工作 {#flowcharts}
 
-橙色粗边框的步骤向 VLM 发送请求，圆柱是保存的文件，其余步骤只由代码完成。读图之后的所有请求只含文本，不含图片。
-
-### 完整运行
-
-一个任务的默认运行：先 `run_task <task> --designs format_choice`，再 `infer_mental_states <task>`。
-
-```mermaid
-flowchart TB
-  classDef vlm stroke:#e07b1f,stroke-width:3px
-  classDef file stroke:#3a6fb0,stroke-width:2px
-
-  src[("data/external/ 中的原始发布数据")]:::file
-  build["build_aboody_tasks · build_baker_tasks"]
-  taskfile[("outputs/tasks/TASK/data.json")]:::file
-  load["任务加载器：试次、图片、指导语、<br/>问题、被试评分"]
-  src -->|"Aboody、Baker"| build --> taskfile --> load
-  src -->|"Wu，直接读取"| load
-
-  subgraph RT["run_task"]
-    direction TB
-    alone["仅 VLM：基于图片的强迫选择<br/>frames/forced_choice"]:::vlm
-    prop["0 · 每个试次提出五种格式"]:::vlm
-    readings["1–3 · 每种格式读图三次，校验后转为文本"]:::vlm
-    rate["对每份读图文本做强迫选择，<br/>按格式取均值"]:::vlm
-    value["chosen_by_value：每个试次选一种格式，<br/>与 everything 的一致度减条目成本"]
-    fit["chosen_by_fit：按开发集拟合为全部试次选一种格式，<br/>再开启思考读一次"]:::vlm
-    prop --> readings --> rate
-    rate --> value
-    rate --> fit
-  end
-  load --> alone
-  load --> prop
-
-  rtout[("representation/format_choice/FORMAT.json<br/>representation/choices/format_choice.json<br/>ratings.json · summary.md")]:::file
-  value --> rtout
-  fit --> rtout
-  alone --> rtout
-
-  subgraph IM["infer_mental_states"]
-    direction TB
-    saved["每种格式的有效读图，等权；<br/>逐试次的价值选择；仅 VLM 评分"]
-    states["4–5 · 状态与先验，每个任务一次：poles、proposed"]:::vlm
-    like["6 · 似然：每份读图一次思考请求"]:::vlm
-    bayes["7 · 每份读图的后验，在该格式的读图间混合"]
-    resp["8 · 各格式等量混合 → 期望答案"]
-    gam["γ = 1，以及在其余开发试次上拟合的 γ"]
-    direct["direct_thinking：每份读图开启思考给出数值答案"]:::vlm
-    fcmix["读图的强迫选择评分，以相同方式混合"]
-    saved --> like
-    states --> like --> bayes --> resp --> gam
-    saved --> direct
-    saved --> fcmix
-  end
-  rtout --> saved
-
-  score["与被试平均评分比较：<br/>每个问题及合并后的 r 和平均绝对误差"]
-  gam --> score
-  direct --> score
-  fcmix --> score
-  imout[("mental_states/states.json · likelihoods.json<br/>ratings.json · summary.md")]:::file
-  score --> imout
-```
-
-`wu2` 不单独拟合：`chosen_by_fit` 沿用在 `wu1` 上选出的格式。
-
-### 单个试次：组件 0–8
-
-对应 `format_choice/all_formats_mixed` 下的 `bayesian_poles_joint_thinking` 与 `bayesian_proposed_joint_thinking` 两行。
+对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。
 
 ```mermaid
 flowchart TB
   classDef vlm stroke:#e07b1f,stroke-width:3px
 
   pics["试次图片"]
-  task["任务指导语与问题"]
-  task --> c0
-  pics --> c0
-  pics --> c1
+  task["任务指导语、问题及其答案量表"]
 
-  subgraph PER["五种格式各自进行：positions、grid、scene_graph、predicates、everything"]
+  subgraph F["五种格式各自进行：positions、grid、scene graph、predicates、everything"]
     direction TB
-    c0["0 · 根据图片和问题、开启思考提出格式<br/>对象、条目、共享坐标系；最多 12 个条目（everything 为 30），<br/>其中最多 6 个计算条目；去除答案词汇；最多尝试 3 次"]:::vlm
-    c1["1 · 读图三次，按格式从图片填值<br/>温度 0.7，种子 0–2"]:::vlm
-    c2["2 · 结构检查：类型、形状、坐标边界；<br/>一次纠正重试；计算条目在受限执行器中运行"]
-    c3["3 · 有效读图转为文本，等权"]
-    c6["6 · 似然：每份读图一次思考请求，评判所有状态<br/>very unlikely … very likely = 0.05 … 0.95"]:::vlm
-    c7["7 · 每份读图的后验 ∝ 先验 × (似然 / 最大值)^γ，<br/>在该格式的读图间混合"]
+    c0["0 · 格式：本试次要记录的对象与条目，<br/>依据图片、指导语和问题设计；<br/>不得使用答案量表中的词"]:::vlm
+    c1["1 · 三次读图：读取条目的取值，<br/>只依据图片和格式"]:::vlm
+    c2["2 · 检查：违反所声明类型或坐标系的取值记为未确定；<br/>计算条目由读取的取值算出"]
+    c3["3 · 每份有效读图写成文本，权重相等"]
+    c6["6 · 给定一份读图，所观察行为在每个状态下的似然；<br/>只含文本；very unlikely … very likely → 0.05 … 0.95"]:::vlm
+    c7["7 · 每份读图的后验 ∝ 先验 × (似然 ÷ 最大似然)^γ；<br/>后验按权重在各读图间平均"]
     c0 --> c1 --> c2 --> c3 --> c6 --> c7
   end
 
-  task --> c45["4–5 · 状态与先验，每个任务一次，只依据指导语和问题<br/>poles：每个问题的低端与高端，先验各 ½<br/>proposed：2–10 个联合状态，先验由 VLM 给出，或取等先验"]:::vlm
-  c45 --> c6
-  c7 --> c8["8 · 可用格式等量混合；<br/>期望量表答案；分布类问题归一化"]
-  c8 --> out["γ = 1 的预测，以及在其余开发试次上从 {1, 2, 4, 8, 16} 拟合 γ 的预测"]
+  c45["4–5 · 心理状态与先验，每个任务一次，只含文本<br/>poles：每个问题的低端与高端，先验各 ½<br/>proposed：2–10 个联合状态，各带先验和每个问题的答案；<br/>或同一组状态取等先验"]:::vlm
+  gam["γ = 1，或在 {1, 2, 4, 8, 16} 中选出<br/>在被预测试次以外的开发试次上拟合最好的 γ"]
+  c8["8 · 可用格式的后验以等量平均；<br/>预测评分 = 该后验下的期望答案；<br/>分布类问题归一化为和为一"]
+  out["该试次的预测评分"]
+
+  pics --> c0
+  task --> c0
+  pics --> c1
+  task --> c45 --> c6
+  gam -.-> c7
+  c7 --> c8 --> out
 ```
 
 ## 运行顺序
