@@ -19,13 +19,10 @@ flowchart TB
   load["Task loader: trials, pictures, instructions,<br/>questions, participant ratings"]
   src -->|"Aboody, Baker"| build --> taskfile --> load
   src -->|"Wu, read directly"| load
-  sr["Fixed scene reader: read_scenes (Aboody, Baker), inline for Wu"]:::vlm
-  load --> sr
 
   subgraph RT["run_task"]
     direction TB
     alone["VLM alone: forced choice on the pictures<br/>frames/forced_choice"]:::vlm
-    scene["Forced choice on the fixed reader's scene<br/>scene_text/forced_choice"]:::vlm
     prop["0 · Five formats proposed per trial"]:::vlm
     readings["1–3 · Three readings per format, checked, rendered as text"]:::vlm
     rate["Forced choice on each reading text,<br/>mean per format"]:::vlm
@@ -37,13 +34,11 @@ flowchart TB
   end
   load --> alone
   load --> prop
-  sr --> scene
 
   rtout[("representation/format_choice/FORMAT.json<br/>representation/choices/format_choice.json<br/>ratings.json · summary.md")]:::file
   value --> rtout
   fit --> rtout
   alone --> rtout
-  scene --> rtout
 
   subgraph IM["infer_mental_states"]
     direction TB

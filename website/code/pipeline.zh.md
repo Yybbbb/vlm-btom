@@ -19,13 +19,10 @@ flowchart TB
   load["任务加载器：试次、图片、指导语、<br/>问题、被试评分"]
   src -->|"Aboody、Baker"| build --> taskfile --> load
   src -->|"Wu，直接读取"| load
-  sr["固定场景读取器：read_scenes（Aboody、Baker），Wu 在运行中读取"]:::vlm
-  load --> sr
 
   subgraph RT["run_task"]
     direction TB
     alone["仅 VLM：基于图片的强迫选择<br/>frames/forced_choice"]:::vlm
-    scene["基于固定读取器场景的强迫选择<br/>scene_text/forced_choice"]:::vlm
     prop["0 · 每个试次提出五种格式"]:::vlm
     readings["1–3 · 每种格式读图三次，校验后转为文本"]:::vlm
     rate["对每份读图文本做强迫选择，<br/>按格式取均值"]:::vlm
@@ -37,13 +34,11 @@ flowchart TB
   end
   load --> alone
   load --> prop
-  sr --> scene
 
   rtout[("representation/format_choice/FORMAT.json<br/>representation/choices/format_choice.json<br/>ratings.json · summary.md")]:::file
   value --> rtout
   fit --> rtout
   alone --> rtout
-  scene --> rtout
 
   subgraph IM["infer_mental_states"]
     direction TB
