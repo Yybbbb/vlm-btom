@@ -1,5 +1,108 @@
 # Pipeline
 
+## Flowcharts {#flowcharts}
+
+Steps with a thick orange border send VLM requests, cylinders are saved files, the other steps are code only. After the readings, every request is text only: no pictures.
+
+### Whole run
+
+The default run of one task: `run_task <task> --designs format_choice`, then `infer_mental_states <task>`.
+
+```mermaid
+flowchart TB
+  classDef vlm stroke:#e07b1f,stroke-width:3px
+  classDef file stroke:#3a6fb0,stroke-width:2px
+
+  src[("Source releases in data/external/")]:::file
+  build["build_aboody_tasks · build_baker_tasks"]
+  taskfile[("outputs/tasks/TASK/data.json")]:::file
+  load["Task loader: trials, pictures, instructions,<br/>questions, participant ratings"]
+  src -->|"Aboody, Baker"| build --> taskfile --> load
+  src -->|"Wu, read directly"| load
+  sr["Fixed scene reader: read_scenes (Aboody, Baker), inline for Wu"]:::vlm
+  load --> sr
+
+  subgraph RT["run_task"]
+    direction TB
+    alone["VLM alone: forced choice on the pictures<br/>frames/forced_choice"]:::vlm
+    scene["Forced choice on the fixed reader's scene<br/>scene_text/forced_choice"]:::vlm
+    prop["0 · Five formats proposed per trial"]:::vlm
+    readings["1–3 · Three readings per format, checked, rendered as text"]:::vlm
+    rate["Forced choice on each reading text,<br/>mean per format"]:::vlm
+    value["chosen_by_value: one format per trial,<br/>agreement with everything minus entry cost"]
+    fit["chosen_by_fit: one format for all trials by development fit,<br/>read once more with thinking"]:::vlm
+    prop --> readings --> rate
+    rate --> value
+    rate --> fit
+  end
+  load --> alone
+  load --> prop
+  sr --> scene
+
+  rtout[("representation/format_choice/FORMAT.json<br/>representation/choices/format_choice.json<br/>ratings.json · summary.md")]:::file
+  value --> rtout
+  fit --> rtout
+  alone --> rtout
+  scene --> rtout
+
+  subgraph IM["infer_mental_states"]
+    direction TB
+    saved["Surviving readings per format, equal weights;<br/>per-trial value choice; VLM-alone ratings"]
+    states["4–5 · States and priors, once per task: poles, proposed"]:::vlm
+    like["6 · Likelihood: one thinking request per reading"]:::vlm
+    bayes["7 · Posterior per reading, mixed over the format's readings"]
+    resp["8 · Formats mixed with equal mass → expected answers"]
+    gam["γ = 1 and γ fitted on the other development trials"]
+    direct["direct_thinking: numeric answers with thinking per reading"]:::vlm
+    fcmix["Forced-choice ratings of the readings, mixed the same way"]
+    saved --> like
+    states --> like --> bayes --> resp --> gam
+    saved --> direct
+    saved --> fcmix
+  end
+  rtout --> saved
+
+  score["Scoring against participants' mean ratings:<br/>r and mean absolute error per question and pooled"]
+  gam --> score
+  direct --> score
+  fcmix --> score
+  imout[("mental_states/states.json · likelihoods.json<br/>ratings.json · summary.md")]:::file
+  score --> imout
+```
+
+`wu2` runs no fit of its own: `chosen_by_fit` takes the format chosen on `wu1`.
+
+### One trial, components 0–8
+
+The rows `bayesian_poles_joint_thinking` and `bayesian_proposed_joint_thinking` of `format_choice/all_formats_mixed`.
+
+```mermaid
+flowchart TB
+  classDef vlm stroke:#e07b1f,stroke-width:3px
+
+  pics["Trial pictures"]
+  task["Task instructions and questions"]
+  task --> c0
+  pics --> c0
+  pics --> c1
+
+  subgraph PER["For each of the five formats: positions, grid, scene_graph, predicates, everything"]
+    direction TB
+    c0["0 · Schema proposed from pictures and questions, with thinking<br/>objects, entries, shared frame; at most 12 entries (30 for everything),<br/>6 of them computed; answer vocabulary removed; up to 3 attempts"]:::vlm
+    c1["1 · Three readings fill the schema from the pictures<br/>temperature 0.7, seeds 0–2"]:::vlm
+    c2["2 · Structural checks: types, shapes, coordinate bounds;<br/>one corrected retry; computed entries run in a restricted executor"]
+    c3["3 · Surviving readings rendered as text, equal weights"]
+    c6["6 · Likelihood: per reading, one thinking request judges every state<br/>very unlikely … very likely = 0.05 … 0.95"]:::vlm
+    c7["7 · Posterior per reading ∝ prior × (likelihood / largest)^γ,<br/>mixed over the format's readings"]
+    c0 --> c1 --> c2 --> c3 --> c6 --> c7
+  end
+
+  task --> c45["4–5 · States and priors, once per task, from instructions and questions<br/>poles: low and high end of each question, prior ½ each<br/>proposed: 2–10 joint states with VLM priors, or equal priors"]:::vlm
+  c45 --> c6
+  c7 --> c8["8 · Available formats mixed with equal mass;<br/>expected scale answers; distribution questions normalized"]
+  c8 --> out["Prediction at γ = 1, and at γ ∈ {1, 2, 4, 8, 16} fitted on the other development trials"]
+```
+
 ## Runner sequence
 
 `vlmbtom.commands.run_task`

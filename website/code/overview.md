@@ -27,6 +27,8 @@
 
 ## From pictures to predictions
 
+[Flowcharts of the run and of one trial](pipeline.md#flowcharts)
+
 The direct runner compares frame, scene and candidate inputs. The [representation guide](representation.md) describes when each design proposes and fills its entries. Task-specific readers reconstruct the stimulus. The same readout and evaluation code compares model and participant ratings across tasks.
 
 Use the same model for both runs. After preparing the reader inputs, generate the format choices, ratings and readings, then run inference. Replace `<task>` with the task ID.
