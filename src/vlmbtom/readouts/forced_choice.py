@@ -56,6 +56,14 @@ def choices(queries, groups):
         yield group["question"], [group["options"][tag] for tag in tags], tags, None
 
 
+def trial_choices(data, trial):
+    """Return the choices of trial as participants saw them: its own queries and groups when it has them
+    (a food-truck trial names its student), else the task's."""
+    if "queries" in trial:
+        return list(choices(trial["queries"], trial["groups"]))
+    return list(choices(data["queries"], data.get("groups", [])))
+
+
 def rate(client, prefix, block, pictures, questions, failures):
     """Score questions using client, prefix, input text block and its labelled pictures (or None).
 

@@ -9,6 +9,8 @@ uv run --no-sync python -m vlmbtom.commands.build_aboody_tasks
 uv run --no-sync python -m vlmbtom.commands.build_baker_tasks
 ```
 
+转换后的文件保存蛋场、海盗和餐车任务的指令文字与图片，以及每个餐车试次的问题，与请求发送的内容一致；Wu 直接读取其原始材料。构建程序有改动时须重新转换。
+
 [任务与数据](code/tasks.zh.md)
 
 ## 首次运行
@@ -80,7 +82,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 
 | 路径 | 内容 |
 | --- | --- |
-| `texts.json` | 任务指令、问题、可选题组及 Wu 的屏幕措辞。 |
+| `texts.json` | 任务指令、问题、可选题组、Wu 的屏幕措辞，以及基线所问的每个餐车试次自身的问题（`trial_questions`）。 |
 | `representation/format_choice.json` | 每种格式的读图次数、试次标识、通过的格式与提案尝试。 |
 | `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | 按格式保存逐试次读法的种子、错误、记录和文本（评分一致性消融时另含每份读法的评分），并汇总质量与覆盖率。 |
 | `representation/format_choice_rating_agreement.json` | 仅评分一致性消融。逐试次记录各格式的平均评分、参照及其来源、各格式的有用性、成本和取值，以及所选格式。 |

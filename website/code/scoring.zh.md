@@ -10,8 +10,8 @@
 
 | 模块 | 入口 | 输入 → 输出 |
 | --- | --- | --- |
-| `inputs.py` | `stimulus`, `with_question`, `measure_inputs` | 为试次的全部帧（Frame 0、…）和答题图片（Question picture）加标签并配图注；文本放在答题图片之后。格式提案和读图使用相同的图片。 |
-| `forced_choice.py` | `choices`, `header`, `rate` | 对两种选项顺序取平均，将端点选择换算为评分；分布题一次给所有选项评分。 |
+| `inputs.py` | `stimulus`, `with_question`, `measure_inputs` | 为试次的全部帧（Frame 0、…）和答题图片（Question picture）加标签并配图注；文本放在答题图片之后。格式提案和读图使用相同的图片。每个试次的输入按该试次的问题评分。 |
+| `forced_choice.py` | `choices`, `trial_choices`, `header`, `rate` | 对两种选项顺序取平均，将端点选择换算为评分；分布题一次给所有选项评分。`trial_choices` 给出被试所见的试次问题：餐车试次用其自身措辞，其余用任务级问题。 |
 | `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | 依据试次环境提出状态与先验；校验思考回复，可纠正一次；按格式做贝叶斯更新；求期望答案。 |
 | `key_steps.py` | `request_steps`, `rate` | 请求读法中的关键步骤，用选项对数概率给出各状态下所做动作的概率，返回后验与 P(a ∣ R)。 |
 

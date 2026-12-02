@@ -7,7 +7,7 @@
 | 在 `data/external/` 下的位置 | 材料及发布来源 |
 | --- | --- |
 | `counterfactual_agents/` | 克隆作者发布的网格、实验脚本、动画帧、被试评分。 [Wu et al.](https://github.com/cicl-stanford/counterfactual_agents) |
-| `coggym/EML/Aboody2025Inferring/` | 将 CogGym 克隆至 `coggym/`，保留试次定义、图片和个体回答。 [CogGym](https://github.com/lance-ying/coggym) |
+| `coggym/EML/Aboody2025Inferring/` | 将 CogGym 克隆至 `coggym/`，保留试次定义、图片和个体回答。 [CogGym](https://github.com/lance-ying/coggym)；指令材料遵循其[提示构建程序](https://github.com/lance-ying/coggym/blob/c88401de8822bf27fbaff7246718b10ccfc702b7/evaluation/prompt_builder.py)（提交 c88401d）的规则，规则复制到 `vlmbtom.tasks.instruction_rule`。 |
 | `aboody_osf/Data/` | 解压作者在 OSF 发布的被试数据和刺激材料 CSV 表。 [Aboody et al.](https://osf.io/pjy6x/) |
 | `BToM/` | 克隆 Baker 数据仓库，保留 `BeliefDesireInference/`（校园脚本、图像及 MATLAB 数组）和 `WhatisWhere/`（餐厅路径及评分）。 [BToM](https://github.com/clbaker/BToM) |
 
@@ -16,9 +16,9 @@
 | 数据集 | 相对来源目录的文件 | 实验期间保留 |
 | --- | --- | --- |
 | Wu (`N=1,2`) | `model/grids/experimentN/<number>.txt`, `model/experiments/experimentN/experimentN.json`, `data/experimentN/intention/trials.csv`. `docs/experimentN/intention/`: `instructions/text.js`, `js/{utils,infer-intention}.js`, `js/trial_info.js` (N=2), `trials/<number>/[0-9][0-9].png` | 全部。Wu 直接读取，Wu 2 也读取 Wu 1 的措辞。 |
-| CogGym | `exp{1,2}/{trial.jsonl,instruction.jsonl,human_data_ind.json}` + media_url | 引用的媒体，包括 `exp1/assets/exp1-013.jpg`, `exp2/assets/{exp2-013,exp2-025}.png` |
+| CogGym | `exp{1,2}/{trial.jsonl,instruction.jsonl,human_data_ind.json}` + media_url | 引用的媒体，包括 `exp2/assets/{exp2-013,exp2-025}.png`。`exp1/assets/exp1-013.jpg` 是 `exp1-007.jpg` 的副本，只在转换时读取。 |
 | OSF Data | `Experiment 1 Data_Participants.csv`, `Experiment 2 Data_Participants.csv`, `Experiment 1 Data_Main Model.csv`, `Experiment 2 Data_Model.csv` | 仅转换时使用，后两表提供刺激属性。 |
-| BToM/BeliefDesireInference | `code/{expt_familiarization,expt_familiarization_scenario,expt_bel_des_inf1}.m`, `correlation_analysis.m`, `data/{stimuli,human_data}.mat`, `data/rawdata/*.mat`, `data/img/{agent1,agent1_eat,truck_k,truck_l,truck_m}.png` | `data/img/` |
+| BToM/BeliefDesireInference | `code/{expt_familiarization,expt_familiarization_scenario,expt_bel_des_inf1,names}.m`, `correlation_analysis.m`, `data/{stimuli,human_data}.mat`, `data/rawdata/*.mat`, `data/img/{agent1,agent1_eat,truck_k,truck_l,truck_m}.png` | `data/img/` |
 | BToM/WhatisWhere | `run_btom_train.m`, `run_btom.m`, `run_motionheuristic.R`, `bscv_analysis.m`, `Data/carts.csv` | 仅转换时使用 |
 
 Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两个任务生成 data.json 和 validation.json。Baker 程序先转换校园、再转换餐厅，生成 data.json、刺激图、问题图、熟悉阶段图片，以及 `baker1/checks/visibility.json`，即在每一帧上将绘图程序的可见性判断与独立计算核对的结果。餐厅转换失败时校园文件可能已写入。

@@ -17,7 +17,7 @@ from .scene import compare, invalid
 
 ARM = "candidate_crops"
 # The instruction image supplies the arrow stamp for reconstruction.
-ARROW_TEMPLATE_FILENAME = "exp1-013.jpg"
+ARROW_TEMPLATE_FILENAME = "exp1-007.jpg"
 
 
 def context(data, _metadata):

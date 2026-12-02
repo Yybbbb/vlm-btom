@@ -2,9 +2,7 @@
 import argparse
 import csv
 import os
-import html
 import json
-import re
 
 import numpy as np
 from PIL import Image
@@ -15,6 +13,7 @@ from vlmbtom.evaluation.metrics import corrected_correlation, participant_orders
 from vlmbtom.evaluation.scoring import PARTICIPANT_SPLITS, RESAMPLING_SEED
 from vlmbtom.tasks.aboody import (CELL_PITCH, ENTRANCE, LEFT_INNER_X, RIGHT_INNER_X,
                                   align_egg_record, labels, load, pirate_picture)
+from vlmbtom.tasks import instruction_rule
 
 FIELD_ORIGINS = {"left": (LEFT_INNER_X, -1), "right": (RIGHT_INNER_X, 1)}
 VERTICAL_PITCH = 11.25
@@ -147,25 +146,14 @@ def pirate_route_template(source, trials):
 
 
 def instruction_screens(source, items):
-    """Return the text of every instruction and comprehension screen, each followed by its pictures in place.
+    """Return the instruction text that CogGym's prompt builder sends for the modules in items, and its pictures.
 
-    A picture is marked {{picture N}}, N indexing the returned picture paths. Comprehension questions
-    show their options and the correct answer.
+    Each sent module gives its text, then a {{picture N}} mark for each of its pictures, N indexing the returned
+    paths; a picture byte-identical to the one sent just before it is sent once (instruction_rule).
     """
-    screens, pictures = [], []
-    for item in items:
-        if item["type"] not in ("instruction", "comprehension_quiz"):
-            raise ValueError(f"Unknown instruction item type {item['type']}")
-        blocks = re.findall(r"<p>(.*?)</p>", item["text"], re.S)
-        text = "\n".join(" ".join(html.unescape(re.sub("<[^>]+>", "", b)).split()) for b in blocks)
-        for number, query in enumerate(item.get("queries", []), 1):
-            text += (f"\n{number}. {query['prompt']}\nOptions: {'; '.join(query['option'])}. "
-                     f"Correct answer: {query['option'][query['answer']]}.")
-        for path in item.get("media_url") or []:
-            text += "\n\n{{picture %d}}" % len(pictures)
-            pictures.append(os.path.relpath(source / path, ROOT))
-        screens.append(text)
-    return screens, pictures
+    return instruction_rule.marked_text(
+        (text, [os.path.relpath(require_source(source / url, "CogGym instruction picture"), ROOT) for url in media])
+        for _, text, media in instruction_rule.sent_modules(items))
 
 
 def build(n):
@@ -185,13 +173,13 @@ def build(n):
 
     trials = lines("trial")
     direct_route = pirate_route_template(source, trials) if n == 2 else None
-    paragraphs, pictures = instruction_screens(source, lines("instruction"))
+    instructions, pictures = instruction_screens(source, lines("instruction"))
     queries = []
     for q in trials[0]["queries"]:
         bounds = {k: q["slider_config"][k] for k in ("min", "max")}
         low, high = labels(q["prompt"], *bounds.values())
         queries.append(dict(tag=q["tag"], prompt=q["prompt"], **bounds, low_label=low, high_label=high))
-    metadata = dict(task=task, instructions="\n\n".join(paragraphs), queries=queries, instruction_images=pictures)
+    metadata = dict(task=task, instructions=instructions, queries=queries, instruction_images=pictures)
     people = [p for p in rows("Participants") if included(p, n)]
     participants = [p["N" if n == 1 else "SubjectID"] for p in people]
     raw = json.loads(require_source(source/"human_data_ind.json", "CogGym participant responses").read_text())

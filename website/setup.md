@@ -7,7 +7,7 @@ Install Python 3.11 or later and uv (for example, `python -m pip install uv` in 
 | Place under `data/external/` | Material and publisher |
 | --- | --- |
 | `counterfactual_agents/` | Clone the authors’ grids, experiment scripts, animation frames and participant responses. [Wu et al.](https://github.com/cicl-stanford/counterfactual_agents) |
-| `coggym/EML/Aboody2025Inferring/` | Clone CogGym into `coggym/` for the trial definitions, pictures and individual responses. [CogGym](https://github.com/lance-ying/coggym) |
+| `coggym/EML/Aboody2025Inferring/` | Clone CogGym into `coggym/` for the trial definitions, pictures and individual responses. [CogGym](https://github.com/lance-ying/coggym); instruction material follows the rule of its [prompt builder](https://github.com/lance-ying/coggym/blob/c88401de8822bf27fbaff7246718b10ccfc702b7/evaluation/prompt_builder.py) (commit c88401d), copied into `vlmbtom.tasks.instruction_rule`. |
 | `aboody_osf/Data/` | Extract the participant and stimulus CSV tables from the authors’ OSF release. [Aboody et al.](https://osf.io/pjy6x/) |
 | `BToM/` | Clone the Baker release with `BeliefDesireInference/` (campus scripts, sprites and MATLAB arrays) and `WhatisWhere/` (hall paths and ratings). [BToM](https://github.com/clbaker/BToM) |
 
@@ -16,9 +16,9 @@ Use a POSIX system with SIGALRM. Install Node on PATH for Wu instruction extract
 | Dataset | Files relative to the source directory | Keep for experiments |
 | --- | --- | --- |
 | Wu (`N=1,2`) | `model/grids/experimentN/<number>.txt`, `model/experiments/experimentN/experimentN.json`, `data/experimentN/intention/trials.csv`. `docs/experimentN/intention/`: `instructions/text.js`, `js/{utils,infer-intention}.js`, `js/trial_info.js` (N=2), `trials/<number>/[0-9][0-9].png` | All. Wu loads directly. Wu 2 also reads Wu 1 wording. |
-| CogGym | `exp{1,2}/{trial.jsonl,instruction.jsonl,human_data_ind.json}` + media_url | Referenced media, including `exp1/assets/exp1-013.jpg`, `exp2/assets/{exp2-013,exp2-025}.png` |
+| CogGym | `exp{1,2}/{trial.jsonl,instruction.jsonl,human_data_ind.json}` + media_url | Referenced media, including `exp2/assets/{exp2-013,exp2-025}.png`. `exp1/assets/exp1-013.jpg`, a copy of `exp1-007.jpg`, is read only for conversion. |
 | OSF Data | `Experiment 1 Data_Participants.csv`, `Experiment 2 Data_Participants.csv`, `Experiment 1 Data_Main Model.csv`, `Experiment 2 Data_Model.csv` | Conversion only. The last two supply stimulus facts. |
-| BToM/BeliefDesireInference | `code/{expt_familiarization,expt_familiarization_scenario,expt_bel_des_inf1}.m`, `correlation_analysis.m`, `data/{stimuli,human_data}.mat`, `data/rawdata/*.mat`, `data/img/{agent1,agent1_eat,truck_k,truck_l,truck_m}.png` | `data/img/` |
+| BToM/BeliefDesireInference | `code/{expt_familiarization,expt_familiarization_scenario,expt_bel_des_inf1,names}.m`, `correlation_analysis.m`, `data/{stimuli,human_data}.mat`, `data/rawdata/*.mat`, `data/img/{agent1,agent1_eat,truck_k,truck_l,truck_m}.png` | `data/img/` |
 | BToM/WhatisWhere | `run_btom_train.m`, `run_btom.m`, `run_motionheuristic.R`, `bscv_analysis.m`, `Data/carts.csv` | Conversion only |
 
 The Aboody builder uses CogGym and OSF to write both tasks’ data.json and validation.json under `outputs/tasks/<task>/`. The Baker builder uses the two BToM folders, writes campus first and food hall second, and produces data.json, stimulus, question and familiarization pictures, and `baker1/checks/visibility.json`, the drawer's visibility test checked against an independent computation on every frame. Campus files can already exist if hall conversion fails.

@@ -47,22 +47,22 @@ def with_question(shown, text):
     return shown.question_note + "\n\n" + text, shown.question_parts
 
 
-def measure_inputs(client, rate, method, prefix, questions, data, trial_inputs, allowed, failures):
-    """Rate allowed inputs in trial_inputs, aligned with trials in data.
+def measure_inputs(client, rate, method, prefix, trial_questions, data, trial_inputs, allowed, failures):
+    """Rate allowed inputs in trial_inputs on the questions in trial_questions, both aligned with trials in data.
 
     Each input is (text, pictures). Attribute failures to method and trial. Return the rating
     series, named input/method, as lists of rating dictionaries keyed by query tag. Request and
     alignment errors propagate.
     """
     jobs = []
-    for trial, blocks in zip(data["trials"], trial_inputs, strict=True):
+    for trial, questions, blocks in zip(data["trials"], trial_questions, trial_inputs, strict=True):
         for name, (block, pictures) in blocks.items():
             if name in allowed:
-                jobs.append((trial["id"], name, block, pictures))
+                jobs.append((trial["id"], questions, name, block, pictures))
 
     def evaluate(job):
         """Return the series name, ratings and attributed failures for job. Request errors propagate."""
-        trial, name, block, pictures = job
+        trial, questions, name, block, pictures = job
         issues = []
         values = rate(client, prefix, block, pictures, questions=questions, failures=issues)
         return f"{name}/{method}", values, [dict(issue, trial=trial, input=name, method=method) for issue in issues]

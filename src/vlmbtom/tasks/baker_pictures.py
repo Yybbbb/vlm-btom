@@ -176,19 +176,16 @@ def truck_step(scene, frame, *, eating=None):
 FIGURE_SIZE = (661, 501)
 FIGURE_AXES = (.13, .11, .775, .815)
 POINTS_TO_PIXELS = 96 / 72
-LABEL_POINTS = 20
-LABEL_BOTTOM, LABEL_HEIGHT = 10, 30
-LABEL_COLORS = {"Play: click to see next step": (0, 204, 0), "Pause": (255, 0, 0)}
 ARROW_HEAD = 10
 
 
-def familiarization_picture(scene, frame, *, shade, unknown=None, label=None, annotations=()):
-    """Draw scene at path index frame on the familiarization figure, with its click label and annotations.
+def familiarization_picture(scene, frame, *, shade, unknown=None, annotations=()):
+    """Draw scene at path index frame on the familiarization figure, with its annotations.
 
-    The map is the campus drawing above (square cells). label is the click label at the figure bottom.
-    annotations follow MATLAB's annotation in figure fractions: dicts with kind (textarrow, textbox or
-    line), x and y (tail then head) or box (left, bottom, width, height), text, points and bold.
-    Return the RGB picture.
+    The map is the campus drawing above (square cells). The figure's click labels ("Play: click to see
+    next step", "Pause") are interface prompts and are not drawn. annotations follow MATLAB's annotation
+    in figure fractions: dicts with kind (textarrow, textbox or line), x and y (tail then head) or box
+    (left, bottom, width, height), text, points and bold. Return the RGB picture.
     """
     w, h = scene["size"]
     left, bottom, across, up = FIGURE_AXES
@@ -226,9 +223,6 @@ def familiarization_picture(scene, frame, *, shade, unknown=None, label=None, an
         # A text arrow's string is centred on its tail.
         draw.multiline_text((tail[0] - text_width / 2, tail[1] - text_height / 2), note["text"], fill="black",
                             font=text_font, align="center")
-    if label:
-        centre = (width / 2, height - (LABEL_BOTTOM + LABEL_HEIGHT / 2) * zoom)
-        draw.text(centre, label, fill=LABEL_COLORS[label], anchor="mm", font=font(LABEL_POINTS))
     return canvas
 
 

@@ -10,8 +10,8 @@ Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format 
 
 | Module | Entry points | Inputs → outputs |
 | --- | --- | --- |
-| `inputs.py` | `stimulus`, `with_question`, `measure_inputs` | Label every frame (Frame 0, …) and the question picture (Question picture) of a trial with their caption; a text goes after the question picture. Format proposals and readings use the same pictures. |
-| `forced_choice.py` | `choices`, `header`, `rate` | Average two option orders to map endpoint choices to a rating. For a distribution, score all options together. |
+| `inputs.py` | `stimulus`, `with_question`, `measure_inputs` | Label every frame (Frame 0, …) and the question picture (Question picture) of a trial with their caption; a text goes after the question picture. Format proposals and readings use the same pictures. Each trial's inputs are rated on that trial's questions. |
+| `forced_choice.py` | `choices`, `trial_choices`, `header`, `rate` | Average two option orders to map endpoint choices to a rating. For a distribution, score all options together. `trial_choices` gives a trial's questions as participants saw them: a food-truck trial's own wording, otherwise the task's. |
 | `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | Propose a trial's states and priors from its environment; validate a thinking reply with one correction; Bayes per format; expected answers. |
 | `key_steps.py` | `request_steps`, `rate` | Ask for a reading's key steps, score each state's probability of the moves made from option log-probabilities, and return posteriors and P(a ∣ R). |
 

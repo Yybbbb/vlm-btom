@@ -10,7 +10,8 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from ..config import ROOT, SOURCE_ROOT
+from ..config import ROOT, SOURCE_ROOT, require_source
+from . import instruction_rule
 from .wu_frames import pixels, with_paths
 
 EXAMPLE_FOLDER = (2, "0")
@@ -67,20 +68,19 @@ def parse_grid(text: str) -> dict:
 
 # Colours of the player names in the Wu 2 materials.
 NAME_COLOURS = {"rgb(255,60,60)": "red", "rgb(0,170,255)": "blue"}
-PICTURE_MARK = "{{{{picture {}}}}}"
 
 
 class _Screen(HTMLParser):
-    """Turn one experiment screen into text, marking each picture in place and naming text colours.
+    """Turn one experiment screen into text, collecting its pictures and naming text colours.
 
-    A picture is appended to pictures (paths relative to the checkout) and marked {{picture N}}.
-    A coloured name is followed by "(written in red)" or "(written in blue)". Line breaks are kept.
+    A picture is appended to pictures (paths relative to the checkout). A coloured name is followed by
+    "(written in red)" or "(written in blue)". Line breaks are kept.
     """
 
     def __init__(self, folder, pictures, line_break):
         super().__init__(convert_charrefs=True)
         self.folder, self.pictures, self.line_break = folder, pictures, line_break
-        self.pieces, self.colours, self.counters = [], [], []
+        self.pieces, self.colours = [], []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -88,25 +88,17 @@ class _Screen(HTMLParser):
             if self.pictures is None:
                 raise ValueError("unexpected picture in a question or label")
             self.pictures.append(os.path.relpath(self.folder / attrs["src"], ROOT))
-            self.pieces.append("\n" + PICTURE_MARK.format(len(self.pictures) - 1) + "\n")
         elif tag == "br":
             self.pieces.append(self.line_break)
         elif tag in ("p", "h2", "div"):
             self.pieces.append("\n")
-        elif tag == "ol":
-            self.counters.append(0)
-        elif tag == "li":
-            self.counters[-1] += 1
-            self.pieces.append(f"\n{self.counters[-1]}. ")
         elif tag == "span":
             match = re.search(r"color:\s*(rgb\([^)]*\))", attrs.get("style", ""))
             self.colours.append(NAME_COLOURS[match[1].replace(" ", "")] if match else None)
 
     def handle_endtag(self, tag):
-        if tag in ("p", "h2", "ol"):
+        if tag in ("p", "h2"):
             self.pieces.append("\n")
-        if tag == "ol":
-            self.counters.pop()
         elif tag == "span":
             colour = self.colours.pop()
             if colour:
@@ -121,7 +113,7 @@ class _Screen(HTMLParser):
 
 
 def screen_text(source, folder=None, pictures=None, line_break="\n"):
-    """Return the visible text of an HTML screen, with pictures marked in place when pictures is a list."""
+    """Return the visible text of an HTML screen, appending its pictures to pictures when that is a list."""
     parser = _Screen(folder, pictures, line_break)
     parser.feed(source)
     parser.close()
@@ -176,35 +168,29 @@ def _question_text(slider, names=None):
     return screen_text(question), [screen_text(label, line_break=" ") for label in labels]
 
 
-def _instructions(experiment, folder, slider):
-    """Return every instruction screen participants saw before the trials, with pictures marked in place.
+def _instructions(folder):
+    """Return the instruction text that CogGym's rule sends, with each page's pictures marked after its text, and
+    the pictures (instruction_rule).
 
-    The screens are the instruction pages, the example question, the closing page, the comprehension
-    questions with their options and the answers that let participants continue, and the start pages.
+    The pages of instruction_pages and the closing page are CogGym modules. A page showing a frame of the
+    example trial (trials/E in Wu 1, trials/0 in Wu 2) belongs to the narrated example walk-through and is a
+    demo module, left out; the others are instruction modules. The comprehension questions and the start pages
+    are not read. Every picture sent must exist.
     """
-    pictures = []
-    names = "[ex_red_name,ex_blue_name]" if experiment == 2 else "[]"
-    pages, last, comprehension, start, example_names = _javascript(folder, ["js/utils.js", "instructions/text.js"], (
-        "[instruction_pages,instructions_last,[[comprehension1,options1],[comprehension2,options2],[comprehension3,options3]],"
-        f"[start_prompt1,start_prompt2],{names}]"))
-    page = (folder / "index.html").read_text()
-    preamble = "".join(re.findall(r"'([^']*)'", _single(r"preamble:\s*((?:'[^']*'\s*\+?\s*)+)", page)))
-    answers = json.loads(_single(r"data\.responses == '(\{[^']*\})'", page))
-    example = _single(r"var instructions_trial = \{[^}]*?trial: '?(\w+)'?,", page)
-    screens = [screen_text(source, folder, pictures) for source in pages]
-    red, blue = example_names or (None, None)
-    question, labels = _question_text(slider, dict(red_name=red, blue_name=blue) if red else None)
-    screens.append("Example\n" + PICTURE_MARK.format(len(pictures)) + f"\n{question}\nSlider from \"{labels[0]}\" "
-                   f"through \"{labels[1]}\" to \"{labels[2]}\".")
-    pictures.append(os.path.relpath(folder / f"trials/{example}/full.gif", ROOT))
-    screens.append(screen_text(last, folder, pictures))
-    lines = [preamble]
-    for number, ((stem, options), answer) in enumerate(zip(comprehension, answers.values(), strict=True), 1):
-        lines.append(f"{number}. {screen_text(stem, folder, pictures)}\nOptions: {'; '.join(options)}. "
-                     f"Answer that let participants continue: {answer}.")
-    screens.append("\n".join(lines))
-    screens.extend(screen_text(source, folder, pictures) for source in start)
-    return "\n\n".join(screens), pictures
+    pages, last = _javascript(folder, ["js/utils.js", "instructions/text.js"], "[instruction_pages,instructions_last]")
+    trial_frames = Path(os.path.relpath(folder / "trials", ROOT))
+    modules, counts = [], defaultdict(int)
+    for source in [*pages, last]:
+        pictures = []
+        text = screen_text(source, folder, pictures)
+        kind = "demo" if any(Path(picture).is_relative_to(trial_frames) for picture in pictures) else "instruction"
+        counts[kind] += 1
+        modules.append(dict(id=f"{kind}_{counts[kind]:02d}", type="instruction", text=text, media_url=pictures))
+    sent = instruction_rule.sent_modules(modules)
+    for _, _, media in sent:
+        for picture in media:
+            require_source(ROOT / picture, "Wu instruction picture")
+    return instruction_rule.marked_text((text, media) for _, text, media in sent)
 
 
 def trials(experiment):
@@ -236,10 +222,10 @@ def trials(experiment):
 
 
 def texts(experiment):
-    """Return the full participant instructions with their pictures, and the question and slider for experiment."""
+    """Return the participant instructions with their pictures, and the question and slider for experiment."""
     folder = repo_dir() / f"docs/experiment{experiment}/intention"
     slider = _slider(folder, experiment)
-    instructions, pictures = _instructions(experiment, folder, slider)
+    instructions, pictures = _instructions(folder)
     if not instructions or len(slider["labels"]) != SLIDER_LABEL_COUNT:
         raise ValueError(f"Text preflight failed for Wu experiment {experiment}")
     return dict(instructions=instructions, instruction_images=pictures, **slider)
@@ -257,9 +243,9 @@ def load(task):
     experiment = _experiment(task)
     displayed = texts(experiment)
     shared_question, (low, middle, high) = _question_text(texts(1) if experiment == 2 else displayed)
+    # The answer options are the slider's end labels, help first: its probability maps to 100.
     query = dict(tag="intention", prompt=shared_question, min=SLIDER_MIN, max=SLIDER_MAX,
-                 low_label=low, mid_label=middle, high_label=high,
-                 options=["To help the red player", "To hinder the red player"])
+                 low_label=low, mid_label=middle, high_label=high, options=[high, low])
     records, _ = trials(experiment)
     selected = []
     for record in records:

@@ -12,6 +12,7 @@ from PIL import GifImagePlugin, Image
 from vlmbtom.config import BAKER_CAMPUS_SOURCE, ROOT, SOURCE_ROOT, TASK_ROOT, require_source
 from vlmbtom.tasks.baker import CUISINES
 from vlmbtom.tasks import baker_pictures as pictures
+from vlmbtom.tasks import instruction_rule
 
 BASE = BAKER_CAMPUS_SOURCE
 DATA = BASE / "data"
@@ -27,6 +28,10 @@ FIRST_BELIEF_OPTION_HANDLE = 37
 CAMPUS_SCALE = (1, 7)
 CAMPUS_SESSION_COUNT = 16
 CAMPUS_QUESTION_COUNT = 6
+# names.m: six lists (female and male, alternating) of 26 names. Each scenario's student is drawn as
+# run_experiment.m draws it, ind2sub([6 26], randperm(n_cond)), with a fixed seed for the permutation.
+STUDENT_NAME_LISTS, STUDENT_NAME_ROWS = 6, 26
+STUDENT_NAME_SEED = 0
 VISIBILITY_TOLERANCE = 1e-12
 HALL_SCALE = (0, 10)
 HALL_GRID_STRIDE = pictures.HALL_COLUMNS
@@ -51,20 +56,23 @@ def cell(state, size):
     return [1 + (state - 1) % size[0], 1 + ((state - 1) // size[0]) % size[1]]
 
 
-def queries():
-    """Extract layout-one format strings and return six filled-in query records."""
+def queries(name, pronoun):
+    """Extract layout-one format strings and return six query records filled in for the student's name and pronoun.
+
+    As in expt_bel_des_inf1.m, a name ending in "s" takes the possessive "s'" in the header line.
+    """
     source = require_source(BASE / "code/expt_bel_des_inf1.m", "Baker campus question wording").read_text()
     def lines(handle):
         """Read the literal sprintf templates for a GUIDE text handle."""
         return [s.replace("''", "'") for s in re.findall(
             rf"set\(handles.text{handle},'string',sprintf\('((?:''|[^'])*)'", source)]
-    header = lines(HEADER_HANDLE)[1] % "Harold"
-    belief = [lines(BELIEF_QUESTION_HANDLES[0])[0] % ("Harold", "he"), lines(BELIEF_QUESTION_HANDLES[1])[0] % "he"]
+    header = lines(HEADER_HANDLE)[0 if name.endswith("s") else 1] % name
+    belief = [lines(BELIEF_QUESTION_HANDLES[0])[0] % (name, pronoun), lines(BELIEF_QUESTION_HANDLES[1])[0] % pronoun]
     result = []
     for index, cuisine in enumerate((*CUISINES, *CUISINES[1:], "none")):
         if index < len(CUISINES):
             domain = "desire"
-            wording = [lines(DESIRE_QUESTION_HANDLE)[0] % "Harold", lines(FIRST_DESIRE_OPTION_HANDLE + index)[0] % cuisine]
+            wording = [lines(DESIRE_QUESTION_HANDLE)[0] % name, lines(FIRST_DESIRE_OPTION_HANDLE + index)[0] % cuisine]
             anchors = ("Not at all", "Average", "Very much")
         else:
             domain = "belief"
@@ -73,6 +81,17 @@ def queries():
             anchors = ("Very unlikely", "Somewhat likely", "Very likely")
         result.append(dict(tag=f"{domain}_{cuisine.lower()}", prompt="\n".join([header, *wording]),
                            min=CAMPUS_SCALE[0], max=CAMPUS_SCALE[1], low_label=anchors[0], mid_label=anchors[1], high_label=anchors[2]))
+    return result
+
+
+def student_names():
+    """Return the name lists of names.m in the order of fm_names, each a list of (name, pronoun, possessive, object)."""
+    source = require_source(BASE / "code/names.m", "Baker campus student names").read_text()
+    lists = {name: re.findall(r"'(\w+)','(\w+)','(\w+)','(\w+)'", body)
+             for name, body in re.findall(r"^(\w+) = \{(.*?)\};", source, re.M | re.S)}
+    order = re.search(r"^fm_names = \{([\w,]+)\};", source, re.M)[1].split(",")
+    result = [lists[name] for name in order]
+    assert len(result) == STUDENT_NAME_LISTS and all(len(rows) == STUDENT_NAME_ROWS for rows in result)
     return result
 
 
@@ -114,16 +133,19 @@ def build():
     script = require_source(BASE/"correlation_analysis.m", "Baker campus analysis exclusions").read_text()
     excluded = set(map(int,re.search(r"^excl=\[([\d ]+)\]",script,re.M)[1].split()))
     instructions, instruction_images = truck_familiarization(OUT / "familiarization")
+    canonical = dict(reflection=[False,False],face=1,roles=CUISINES,name="Harold",pronoun="he")
     metadata = dict(task="baker1",instructions=instructions,instruction_images=instruction_images,
-                    canonical=dict(reflection=[False,False],face=1,roles=CUISINES,name="Harold",pronoun="he"),
-                    queries=queries())
+                    canonical=canonical,queries=queries(canonical["name"],canonical["pronoun"]))
     tags = [q["tag"] for q in metadata["queries"]]
+    students = student_names()
+    draws = np.random.default_rng(STUDENT_NAME_SEED).permutation(len(scenarios))
     records = []
     errors = []
     (OUT/"checks").mkdir(parents=True,exist_ok=True)
     for i,a in enumerate(scenarios):
         position = i+1
         ident = f"scenario-{position:02d}"
+        name, pronoun, _, _ = students[draws[i] % STUDENT_NAME_LISTS][draws[i] // STUDENT_NAME_LISTS]
         cond = a["condition"].astype(int).tolist()
         path = sessions[0]["paths"][cond[2]-1]
         for session in sessions:
@@ -151,7 +173,8 @@ def build():
             errors.append(visibility_error(scene, 0 if question else j))
             (questions if question else images).append(os.path.relpath(file, ROOT))
         assert np.all(np.isin((ratings[:,i]!=0).sum(axis=0),[0, CAMPUS_QUESTION_COUNT])),ident
-        trial = dict(id=ident,position=position,images=images,question_images=questions,truth=scene)
+        trial = dict(id=ident,position=position,images=images,question_images=questions,queries=queries(name,pronoun),
+                     truth=scene)
         records.append(dict(trial=trial,ratings={tag:[int(v) or None for v in row] for tag,row in zip(tags,ratings[:,i])}))
     output = dict(metadata=metadata,participants=[f"p{j:02d}" for j in range(1, CAMPUS_SESSION_COUNT + 1)],records=records)
     (OUT/"data.json").write_text(json.dumps(output,indent=2,allow_nan=False)+"\n")
@@ -161,6 +184,14 @@ def build():
 # The canonical familiarization: Harold, the Korean, Lebanese and Mexican trucks in that order, face 1.
 FAMILIARIZATION_NAMES = ("Harold", "he", "his")
 FAMILIARIZATION_FRAME_SECONDS = 1
+# Familiarization text about the interface, not sent: the "Next" button and the animation status lines.
+INTERFACE_PROMPT = re.compile(r'"Next"|Animation (?:started|finished)\.')
+# The CogGym module of each familiarization screen (instruction_rule; each screen's class and reason are listed in
+# website/code/tasks.md). Screens that walk through Harold's example are demo modules, left out. Screen 16 explains
+# in its text and opens the first walk-through in its picture: its text is an instruction module and its picture a
+# demo module. Every other screen is an instruction module.
+FAMILIARIZATION_DEMO_SCREENS = (17, 21)
+FAMILIARIZATION_DEMO_PICTURES = (16,)
 
 
 def _matlab_pairs(text):
@@ -236,13 +267,16 @@ def _save_every_frame(file, frames):
 
 
 def truck_familiarization(directory):
-    """Return every familiarization screen as instruction text with its picture marked in place, and the pictures.
+    """Return the familiarization screens that CogGym's rule sends as instruction text, each screen's picture
+    marked after its text, and the pictures sent.
 
     Text: the final text of each display_frame case of expt_familiarization.m, giving the lines a
-    screen adds to the screen before or, on a new page, its whole text. Pictures: each case's
-    path_anim drawing redrawn with the campus drawer, with its annotations; a call that is not
-    animated shows only its last state, and a click-through animation is one GIF of all its
-    frames. Pictures are written to directory.
+    screen adds to the screen before or, on a new page, its whole text, without the interface prompts
+    (INTERFACE_PROMPT). Pictures: each case's path_anim drawing redrawn with the campus drawer, with its
+    annotations; a call that is not animated shows only its last state, and a click-through animation is one
+    GIF of all its frames. Every screen's picture is written to directory. Each screen is a CogGym module
+    (FAMILIARIZATION_DEMO_SCREENS, FAMILIARIZATION_DEMO_PICTURES); the screens sent, those left with text or
+    a picture, are numbered from 1.
     """
     source = require_source(BASE / "code/expt_familiarization.m", "Baker campus familiarization instructions").read_text()
     source = re.sub(r"\.\.\.[ \t]*\n\s*", " ", source)
@@ -251,7 +285,7 @@ def truck_familiarization(directory):
     scenes, path = familiarization_scenarios()
     directory.mkdir(parents=True, exist_ok=True)
     fields, isovist, previous = {}, False, []
-    screens, files = [], []
+    modules = []
     for number, block in zip(blocks[::2], blocks[1::2], strict=True):
         for name, expression in re.findall(r"^\s*(s\d+) = sprintf\((.*)\);", block, re.M):
             template = "".join(re.findall(r"'((?:''|[^'])*)'", expression)).replace("''", "'")
@@ -261,15 +295,16 @@ def truck_familiarization(directory):
                 arguments.append(value[0] if initial else value)
             fields[name] = template % tuple(arguments)
         update = re.findall(r"set\(handles.text2,'string',\{(.*?)\}\)", block)[-1]
-        lines = [" ".join(fields[k] for k in re.findall(r"s\d+", row)) for row in re.findall(r"\[[^\]]+\]|s\d+|''", update)]
+        lines = []
+        for row in re.findall(r"\[[^\]]+\]|s\d+|''", update):
+            names = re.findall(r"s\d+", row)
+            kept = [fields[k] for k in names if not INTERFACE_PROMPT.search(fields[k])]
+            if names and not kept:
+                continue
+            lines.append(" ".join(kept))
         screen = int(number) + 1
-        if previous and lines[:len(previous)] == previous:
-            added = lines[len(previous):]
-            heading = f"Screen {screen} of {len(blocks) // 2}, added below the text of screen {screen - 1}:"
-        else:
-            added = lines
-            heading = f"Screen {screen} of {len(blocks) // 2}, a new page:"
-        text = heading + "\n" + "\n".join(added).strip("\n")
+        new_page = not (previous and lines[:len(previous)] == previous)
+        text = "\n".join(lines if new_page else lines[len(previous):]).strip("\n")
         previous = lines
         frames = []
         unknown = None
@@ -285,27 +320,41 @@ def truck_familiarization(directory):
                 cells = [cell(state, scenes[int(scenario)]["size"]) for state in
                          ([path[0]] if "path(1)" in states else path + [int(n) for n in states.strip("[]").split()[1:]])]
                 scene = dict(scenes[int(scenario)], path=cells)
-                clicks = re.search(options.replace(".", r"\.") + r"\.click_advance = true", block) is not None
                 animated = re.search(options.replace(".", r"\.") + r"\.animate = true", block) is not None
                 # path_anim draws every state of an animated call; any other call starts at its last state.
                 for index in range(len(cells)) if animated else [len(cells) - 1]:
-                    label = None if not clicks else "Pause" if index == len(cells) - 1 else "Play: click to see next step"
-                    frames.append((scene, index, label, unknown if options == "options_tmp" else None))
+                    frames.append((scene, index, unknown if options == "options_tmp" else None))
+        media = []
         if frames:
             notes = _familiarization_annotations(block)
-            pictures_drawn = [pictures.familiarization_picture(scene, index, shade=isovist, unknown=role, label=label,
+            pictures_drawn = [pictures.familiarization_picture(scene, index, shade=isovist, unknown=role,
                                                                annotations=notes if i == len(frames) - 1 else ())
-                              for i, (scene, index, label, role) in enumerate(frames)]
+                              for i, (scene, index, role) in enumerate(frames)]
             file = directory / f"screen-{screen:02d}.{'gif' if len(frames) > 1 else 'png'}"
             if len(frames) > 1:
                 _save_every_frame(file, pictures_drawn)
             else:
                 pictures_drawn[0].save(file)
-            text += "\n{{picture %d}}" % len(files)
-            files.append(os.path.relpath(file, ROOT))
-        screens.append(text)
-    assert len(screens) == 26, len(screens)
-    return "\n\n".join(screens), files
+            media.append(os.path.relpath(file, ROOT))
+        place = dict(screen=screen, new_page=new_page)
+        if screen in FAMILIARIZATION_DEMO_PICTURES:
+            modules += [dict(place, id=f"instruction_{screen:02d}", type="instruction", text=text, media_url=[]),
+                        dict(place, id=f"demo_{screen:02d}", type="instruction", text="", media_url=media)]
+        else:
+            kind = "demo" if screen in FAMILIARIZATION_DEMO_SCREENS else "instruction"
+            modules.append(dict(place, id=f"{kind}_{screen:02d}", type="instruction", text=text, media_url=media))
+    assert len({module["screen"] for module in modules}) == 26, modules
+    sent = [(module, text, media) for module, text, media in instruction_rule.sent_modules(modules) if text or media]
+    screens = []
+    for index, (module, text, media) in enumerate(sent, 1):
+        if module["new_page"]:
+            heading = "a new page"
+        else:
+            # The screen continues the text of the screen before it, which must have been sent.
+            assert sent[index - 2][0]["screen"] == module["screen"] - 1, module
+            heading = f"added below the text of screen {index - 1}"
+        screens.append((f"Screen {index} of {len(sent)}, {heading}:" + (f"\n{text}" if text else ""), media))
+    return instruction_rule.marked_text(screens)
 
 
 def destination(state, action):

@@ -49,10 +49,10 @@ BASELINE = "frames/forced_choice"
 RATINGS_NOTE = "Ratings on the participant response scale."
 
 
-def missing_baseline(client, data, config, prefix, questions):
+def missing_baseline(client, data, config, prefix, trial_questions):
     """Check both orders independently so every missing baseline key is reported."""
     missing = []
-    for trial in data["trials"]:
+    for trial, questions in zip(data["trials"], trial_questions, strict=True):
         shown = stimulus(trial, config.representation)
         if shown.caption is None:
             continue
@@ -113,15 +113,21 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     model_prefix = instruction_header(data, config.introduction, with_pictures=False)
     stimuli = [stimulus(t, config.representation) for t in trials]
     questions = list(forced_choice.choices(data["queries"], data.get("groups", [])))
+    # The VLM-alone baseline asks each trial's questions as participants saw them; the model's parts use the task's.
+    baseline_questions = [forced_choice.trial_choices(data, trial) for trial in trials]
     baseline = client
     if not send_baseline_requests and not validity_only:
         baseline = VLMClient(cache_only=True)
-        missing = missing_baseline(baseline, data, config, prefix, questions)
+        missing = missing_baseline(baseline, data, config, prefix, baseline_questions)
         if missing:
             raise RuntimeError(f"Missing {BASELINE} requests: " + json.dumps(missing))
     wording = {key: data[key] for key in ("instructions", "queries", "groups") if key in data}
     if task in ("wu1", "wu2"):
         wording["displayed"] = {row["id"]: row["displayed_query"] for row in trials}
+    # The trials' own questions, which the baseline asks (food trucks: worded for each trial's student).
+    trial_wording = {row["id"]: {key: row[key] for key in ("queries", "groups")} for row in trials if "queries" in row}
+    if trial_wording:
+        wording["trial_questions"] = trial_wording
     save(out / "texts.json", wording)
     failures = []
     rep = out / "representation"
@@ -147,8 +153,8 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     ratings = {}
     if not validity_only:
         frames = [{"frames": (shown.caption, shown.parts if shown.caption else None)} for shown in stimuli]
-        ratings = measure_inputs(baseline, forced_choice.rate, "forced_choice", prefix, questions, data, frames,
-                                 {"frames"}, failures)
+        ratings = measure_inputs(baseline, forced_choice.rate, "forced_choice", prefix, baseline_questions, data,
+                                 frames, {"frames"}, failures)
 
     rating_agreement = "rating_agreement" in ablations
     quality = {}

@@ -9,7 +9,7 @@ flowchart TB
   classDef vlm stroke:#e07b1f,stroke-width:3px
 
   pics["试次图片：全部帧，按顺序"]
-  task["完整任务指导语文字、<br/>问题及其答案量表"]
+  task["任务指导语文字、<br/>问题及其答案量表"]
 
   subgraph F["五种格式各自进行：positions、grid、scene graph、predicates、everything"]
     direction TB
@@ -42,7 +42,7 @@ flowchart TB
 
 | 阶段 | 内容 |
 | --- | --- |
-| 仅 VLM | 在带图片的指导语之后，对全部帧和答题图片做强迫选择。未加 `--send-baseline-requests` 时只用已存回复。 |
+| 仅 VLM | 在带图片的指导语之后，对全部帧和答题图片做强迫选择；每个试次的问题与被试所见相同（餐车：按该试次的学生措辞）。未加 `--send-baseline-requests` 时只用已存回复。 |
 | 提案（0） | 每种格式、每个试次一次思考请求，结构修正最多三次。 |
 | 读图（1） | 每种格式、每个试次读三次（种子 0–2），逐份校验。 |
 | 评分一致性（消融） | 仅在 `--ablations rating_agreement` 时：对每份有效读法做强迫选择评分，并保存每个试次选中的格式。 |
@@ -70,7 +70,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 | 输入 | 发送给 VLM 的内容 |
 | --- | --- |
 | `frames` | 说明文字及该试次按顺序排列的全部帧：Wu 9–22 帧，`baker1` 2–33 帧，其余任务一帧。`baker1` 在最后附上被试作答时看到的图片，并加以说明。格式提案和读图使用相同的图片。 |
-| 指导语 | 每个请求都带全部指导语页面。回答被试问题的请求（仅 VLM、评分一致性消融）在原位附图，标为 Instruction picture N，动图按全部帧发送；模型组件的请求在每张图处写“[picture not shown]”。 |
+| 指导语 | 每个请求都带 CogGym 规则发送的指导语材料（[规则及各任务省去的内容](tasks.md#differences-from-participant-materials)）。回答被试问题的请求（仅 VLM、评分一致性消融）把各模块的图片附在其文字之后，标为 Instruction picture N，动图按全部帧发送；模型组件的请求在每张图处写“[picture not shown]”。 |
 | 读法文本 | 仅评分一致性消融：一份读法的文字，有答题图片时放在其后。首行说明刺激，其后为各物体及其识别线索、格式有坐标系时的坐标系，以及各条目的取值或“undetermined”及其定义，条目有 `actor` 或自带坐标约定时一并列出。 |
 
 | 模块 | 入口 | 输入 → 输出 |

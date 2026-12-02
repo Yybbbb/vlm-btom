@@ -16,11 +16,8 @@ def _read(task):
     return data, records
 
 
-def load(task):
-    """Return task metadata, groups and every trial the source analysis keeps."""
-    data, records = _read(task)
-    metadata = data["metadata"]
-    queries = metadata["queries"]
+def _groups(task, queries):
+    """Return the question groups of queries: the belief or configuration distribution, and the campus desires."""
     tags = [q["tag"] for q in queries if task == "baker2" or q["tag"].startswith("belief_")]
     prompts = {q["tag"]: q["prompt"].splitlines() for q in queries if q["tag"] in tags}
     questions = {"\n".join(lines[:-1]) for lines in prompts.values()}
@@ -36,7 +33,21 @@ def load(task):
         question, = {parts[0] for parts in rows.values()}
         groups.insert(0, dict(name="desire", kind="ratings", tags=list(rows), question=question,
                               options={tag: parts[1] for tag, parts in rows.items()}))
-    return dict(metadata, groups=groups, trials=[r["trial"] for r in records])
+    return groups
+
+
+def load(task):
+    """Return task metadata, groups and every trial the source analysis keeps.
+
+    A campus trial carries its own queries, worded for its student, and their groups.
+    """
+    data, records = _read(task)
+    metadata = data["metadata"]
+    trials = [r["trial"] for r in records]
+    for trial in trials:
+        if "queries" in trial:
+            trial["groups"] = _groups(task, trial["queries"])
+    return dict(metadata, groups=_groups(task, metadata["queries"]), trials=trials)
 
 
 def human(task):

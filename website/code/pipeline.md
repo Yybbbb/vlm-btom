@@ -9,7 +9,7 @@ flowchart TB
   classDef vlm stroke:#e07b1f,stroke-width:3px
 
   pics["Trial pictures: every frame, in order"]
-  task["Full task instructions as text,<br/>questions with their answer scales"]
+  task["Task instructions as text,<br/>questions with their answer scales"]
 
   subgraph F["For each of five formats: positions, grid, scene graph, predicates, everything"]
     direction TB
@@ -42,7 +42,7 @@ flowchart TB
 
 | Stage | What happens |
 | --- | --- |
-| VLM alone | Forced choice on every frame and the question picture, after the instructions with their pictures. Answered from stored replies unless `--send-baseline-requests`. |
+| VLM alone | Forced choice on every frame and the question picture, after the instructions with their pictures; each trial's questions as participants saw them (food trucks: worded for the trial's student). Answered from stored replies unless `--send-baseline-requests`. |
 | Propose (0) | One thinking request per format and trial, with structural correction up to three attempts. |
 | Read (1) | Three readings per format and trial (seeds 0–2), each validated. |
 | Rating agreement (ablation) | Only with `--ablations rating_agreement`: rate every valid reading by forced choice and save each trial's chosen format. |
@@ -70,7 +70,7 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 | Input | What reaches the VLM |
 | --- | --- |
 | `frames` | Caption and every frame of the trial, in order: 9–22 for Wu, 2–33 for `baker1`, one otherwise. `baker1` adds the picture participants saw next to the questions, last, and says so. Format proposals and readings receive the same pictures. |
-| Instructions | Every request carries all instruction screens. Requests that answer the participant questions (VLM alone, the rating-agreement ablation) have their pictures in place, each labelled Instruction picture N, an animated GIF as all its frames; parts of the model have “[picture not shown]” at each picture. |
+| Instructions | Every request carries the instruction material that CogGym's rule sends ([the rule and what each task leaves out](tasks.md#differences-from-participant-materials)). Requests that answer the participant questions (VLM alone, the rating-agreement ablation) have each module's pictures after its text, each labelled Instruction picture N, an animated GIF as all its frames; parts of the model have “[picture not shown]” at each picture. |
 | Reading text | Rating-agreement ablation only: one reading's text, after the question picture where there is one: a line naming the stimulus, each object with its recognition cue, the coordinate frame if the format has one, and each entry's value or “undetermined” with its definition, its `actor` and its own coordinate convention where given. |
 
 | Module | Entry points | Inputs → outputs |

@@ -9,6 +9,8 @@ uv run --no-sync python -m vlmbtom.commands.build_aboody_tasks
 uv run --no-sync python -m vlmbtom.commands.build_baker_tasks
 ```
 
+The converted files hold the instruction text and pictures of the egg hunt, the pirates and the food trucks, and each food-truck trial's questions, as the requests send them; Wu reads its sources directly. Convert again whenever the builders change.
+
 [Tasks and data](code/tasks.md)
 
 ## First run
@@ -80,7 +82,7 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 
 | Path | Contents |
 | --- | --- |
-| `texts.json` | Instructions, queries, optional groups and Wu’s displayed wording. |
+| `texts.json` | Instructions, queries, optional groups, Wu’s displayed wording and each food-truck trial's own questions (`trial_questions`), which the baseline asks. |
 | `representation/format_choice.json` | Readings per form, trial IDs, accepted formats and proposal attempts. |
 | `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | Trial-aligned readings with seed, faults, record and text by form (with the rating-agreement ablation, also each reading's rating), plus aggregate quality and coverage. |
 | `representation/format_choice_rating_agreement.json` | Rating-agreement ablation only. Per trial: each format's mean rating, the reference and its source, usefulness, cost and value per format, and the chosen format. |
