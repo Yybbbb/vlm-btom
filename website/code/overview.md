@@ -16,7 +16,7 @@
 | `src/vlmbtom/tasks/` | Trial accessors, shared stimulus drawings and the Wu frame decoder |
 | `src/vlmbtom/scene_reading/` | Fixed scene readers, a separate command: turn trial pictures into scenes and check them by redrawing what the reader found and against each task's rules. |
 | `src/vlmbtom/representation/` | Format proposals and readings (components 0–1), the rating-agreement ablation, and each task's agent and moves. |
-| `src/vlmbtom/readouts/` | The VLM-alone forced choice, states and priors, key-step likelihoods and Bayes. |
+| `src/vlmbtom/readouts/` | The VLM-alone forced choice, states and priors, key-step likelihoods and Bayes, and the reading-weight ablations (rule check, reweighting). |
 | `src/vlmbtom/evaluation/` | Compare ratings with participant responses. |
 | `src/vlmbtom/vlm/` | Send requests to the model and reuse matching replies from SQLite. |
 | `src/vlmbtom/commands/` | Task runs, scene reading, data conversion and API checks |
@@ -44,21 +44,21 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 | --- | --- |
 | 0 · Representation | Propose four selective formats and everything for each trial from every frame (and, in `baker1`, the question picture). Score each format by V(R) = log P(a ∣ R) − λ C(R) and weight or pick formats by it. |
 | 1 · Readings | Read the trial into every usable format three times. |
-| 2 · Rules | Check field structure, types and bounds; a value that breaks them becomes undetermined. Formats have no computed entries. |
-| 3 · Reading weights | Surviving readings have equal weight; there is no image comparison. |
+| 2 · Rules | Check field structure, types and bounds; a value that breaks them becomes undetermined. Formats have no computed entries. The rule-check ablation has the VLM write each trial's physical rules and answer them for each reading ([Reading weights](reading-weights.md#rule-check)). |
+| 3 · Reading weights | Surviving readings have equal weight; there is no image comparison. Ablations replace the weights ([Reading weights](reading-weights.md)). |
 | 4 · States | Per trial, from the environment (the first reading, without the agent's action): 2–10 joint states, each with an answer per question. |
 | 5 · Prior | A positive prior per state, given with the states and normalized. |
 | 6 · Likelihood | Over at most three key steps, the product of the option probability of the move made, given the reading before that step. |
 | 7 · Inference | Normalize prior × likelihood per reading (γ = 1). Mix posteriors within a format. |
 | 8 · Response | Mix the formats' posteriors by exp(V(R)) or take the best V(R), for each λ; take expected scale answers and normalize distribution groups. |
 
-[Ablations](bayesian-inference.md#ablations), off by default: equal mixing of the formats and the rating-agreement choice replace the value score; fitted γ adds, for every row, γ fitted leave-one-trial-out.
+[Ablations](bayesian-inference.md#ablations), off by default: equal mixing of the formats and the rating-agreement choice replace the value score; the rule check (component 2) and behaviour weighting replace the equal reading weights and recompute every row; fitted γ adds, for every row, γ fitted leave-one-trial-out.
 
 | Operation | Protocol |
 | --- | --- |
 | Sampling | Every request: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty 1.0. Seed 0 unless stated. |
 | format_choice | Proposal thinking/output 8,000/12,000, up to three attempts. Readings: seeds 0–2, output max(3,000, 512 + 16 × slots). |
-| Bayes | State thinking/output 8,000/8,000, per trial. Key steps 3,000/3,256. Key-step likelihood: one token, two option orders. λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}. |
+| Bayes | State thinking/output 8,000/8,000, per trial. Key steps 3,000/3,256. Key-step likelihood: one token, two option orders. λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}. Rule check (ablation): rules and check thinking/output 8,000/8,256; ε ∈ {0.5, 0.1, 0.01}. |
 | Fixed readers | Seeds 0–4, or argmax labels plus five sampled draws. |
 | Wu | Pointer/panel output 256/100. Player and box crops 320 × 320. Wall darkness and binary majority cutoffs 0.5. Glyph distance < 0.55. |
 | Aboody | Egg crops 448 × 448 with half-cell padding, minimum component 12 pixels. Pirate object fill threshold 0.07. |

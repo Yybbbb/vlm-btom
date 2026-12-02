@@ -120,10 +120,11 @@ def _unique_object(pairs):
     return result
 
 
-def thinking_json(client, prompt, expected, budget, validate):
+def thinking_json(client, prompt, expected, budget, validate, name):
     """Validate only final JSON, with one cacheable correction for a malformed answer.
 
-    Return (value, None) or (None, reason). A transport failure returns its reason without a correction.
+    name calls the reply in the correction for a repeated key. Return (value, None) or (None, reason).
+    A transport failure returns its reason without a correction.
     """
     params = dict(enable_thinking=True, thinking_budget=budget, max_tokens=budget + JSON_HEADROOM,
                   response_format={"type": "json_object"})
@@ -151,7 +152,7 @@ def thinking_json(client, prompt, expected, budget, validate):
             reason = str(error)
             if isinstance(error, DuplicateJSONKey):
                 print(reason, file=sys.stderr)
-                reason = "a key is repeated in the key-step reply"
+                reason = f"a key is repeated in the {name} reply"
             if attempt + 1 == JSON_ATTEMPTS:
                 return None, reason
             request = join(prompt, f"\nThe previous answer failed validation ({reason}). Return the requested format.")

@@ -26,7 +26,7 @@ for task in wu1 wu2 aboody1 aboody2 baker1; do
 done
 ```
 
-[Ablations](code/bayesian-inference.md#ablations) are off by default. To add them, pass `--ablations rating_agreement` to `run_task` and `--ablations equal_mixing rating_agreement fitted_gamma` (any of them) to `infer_mental_states`. With `fitted_gamma`, γ is fitted leave-one-trial-out over all trials.
+[Ablations](code/bayesian-inference.md#ablations) are off by default. To add them, pass `--ablations rating_agreement` to `run_task` and `--ablations equal_mixing rating_agreement rule_check behaviour_explanation fitted_gamma` (any of them) to `infer_mental_states`; `rule_check` sends 1 + number of readings thinking requests per trial, the others none. With `fitted_gamma`, γ is fitted leave-one-trial-out over all trials.
 
 The fixed scene readers are a separate command and the model does not use them: `cmd read_scenes "$task"` for `wu1`, `wu2`, `aboody1`, `aboody2`, `baker1` or `baker2`.
 
@@ -97,6 +97,8 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 | `mental_states/value.json` | Per trial and format: P(a ∣ R), entry count C(R), and for each λ the value V(R), the renormalized exp(V(R)) and the best format. |
 | `mental_states/{ratings,coverage,diagnostics}.json` | Predictions in trial order (`frames/forced_choice` copied from `run_task`), unavailable formats by trial, and failure details. |
 | `mental_states/sharpness.json` | `fitted_gamma` ablation only: each row's fitted γ in trial order. |
+| `mental_states/rule_check.json` | `rule_check` ablation only. Per trial: its rules, and per format each reading's yes/no answers with v ("no") and n, or the reason it has none. |
+| `mental_states/reading_weights.json` | `rule_check` or `behaviour_explanation` ablation only. Per weighting: each reading's renormalized weight by format and trial, and the value choices as in `value.json`. |
 | `mental_states/summary.md`, `mental_states/summary.json` | Point estimates, finite trial–question counts, missing predictions and Wu outcome strata. |
 
 ### Scoring for either runner
@@ -120,6 +122,6 @@ Run each module with `uv run --no-sync python -m vlmbtom.commands.<command>`. Al
 | `build_baker_tasks` | Builds both tasks. Internal `--read-mat` starts the conversion worker with the data-build group. |
 | `read_scenes TASK` | Fixed scene readers, separate from the model. `wu1`, `wu2`, `aboody1`, `aboody2`, `baker1`, `baker2`. `--cache-only` reuses replies. |
 | `run_task TASK` | `--cache-only` requires cached replies. `--send-baseline-requests` allows fresh VLM-alone requests unless replaying. `--trials ID ...` selects known trial IDs (default all trials). `--validity-only` requires `--trials` and runs only proposals and readings. `--ablations rating_agreement` also rates the readings and saves the rating-agreement choice. |
-| `infer_mental_states TASK` | Not for `baker2`. `--candidates` takes one or more of positions, grid, scene_graph, predicates, everything (default all). `--ablations` takes one or more of equal_mixing, rating_agreement, fitted_gamma (default none). `--cache-only` requires cached replies. `--trials ID ...` selects known trial IDs and reads the matching `run_task --trials` subset. `--output-dir` defaults to `mental_states` under the run. `--ratings-file` defaults to the run's `ratings.json`. |
+| `infer_mental_states TASK` | Not for `baker2`. `--candidates` takes one or more of positions, grid, scene_graph, predicates, everything (default all). `--ablations` takes one or more of equal_mixing, rating_agreement, rule_check, behaviour_explanation, fitted_gamma (default none). `--cache-only` requires cached replies. `--trials ID ...` selects known trial IDs and reads the matching `run_task --trials` subset. `--output-dir` defaults to `mental_states` under the run. `--ratings-file` defaults to the run's `ratings.json`. |
 
 `run_task` accepts all six task IDs.

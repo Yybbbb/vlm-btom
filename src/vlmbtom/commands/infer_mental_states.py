@@ -12,8 +12,9 @@ from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
                                         scope_tags)
-from vlmbtom.readouts import bayesian, forced_choice, key_steps
+from vlmbtom.readouts import bayesian, forced_choice, key_steps, rule_check
 from vlmbtom.readouts.inputs import stimulus, with_question
+from vlmbtom.readouts.reweighting import behaviour_weighting, check_weightings, mixture_weights, reweighted
 from vlmbtom.representation.format_choice.proposer import CANDIDATES
 from vlmbtom.representation.format_choice.situation import environment
 from vlmbtom.inference import rating_scale, value_scores
@@ -31,9 +32,11 @@ PER_TRIAL_ROW = f"bayesian_{PER_TRIAL}_key_steps"
 COST_WEIGHTS = (0, 0.01, 0.03, 0.1, 0.3, 1)
 VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
                          for kind in ("value_weighted", "best_by_value"))
-# Ablations, off by default: alternatives to component 0's value score (with the row each adds), and fitted gamma.
+# Ablations, off by default: alternatives to component 0's value score (with the row each adds), reading weights in
+# place of the equal ones (each adds every row of the model, recomputed), and fitted gamma.
 FORMAT_CHOICE_ABLATIONS = {"equal_mixing": "all_formats_mixed", "rating_agreement": "chosen_by_rating_agreement"}
-ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, "fitted_gamma")
+READING_WEIGHT_ABLATIONS = ("rule_check", "behaviour_explanation")
+ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *READING_WEIGHT_ABLATIONS, "fitted_gamma")
 
 
 def reading_weights(record, key):
@@ -172,13 +175,15 @@ def value_choices(models, costs):
 
 
 def per_trial_grids(models, states, values, ids, coverage, convert, ablations=(), rating_choices=None,
-                    gammas=(REFERENCE_GAMMA,)):
+                    gammas=(REFERENCE_GAMMA,), weighting=None):
     """Predict every row at each of gammas: single formats, the value-score rows and the rows of the named ablations.
 
     The value weights use P(a | R) at gamma = 1 for every gamma. The equal_mixing ablation mixes the available
     formats with equal mass (all_formats_mixed); rating_agreement takes the format rating_choices names for each
-    trial (chosen_by_rating_agreement). A trial without such a posterior has no prediction.
+    trial (chosen_by_rating_agreement). A trial without such a posterior has no prediction. weighting names the
+    reading-weight ablation whose reweighted models these are; its rows and coverage are named <weighting>/<row>.
     """
+    prefix = f'{weighting}/' if weighting else ''
     selections = [*models, *VALUE_SELECTIONS, *(FORMAT_CHOICE_ABLATIONS[name] for name in ablations
                                                  if name in FORMAT_CHOICE_ABLATIONS)]
     grids = {name: {} for name in selections}
@@ -186,7 +191,7 @@ def per_trial_grids(models, states, values, ids, coverage, convert, ablations=()
         by_form = {name: [bayesian.format_posteriors(model, states[i], gamma) if model else None
                           for i, model in enumerate(rows)] for name, rows in models.items()}
         if gamma == REFERENCE_GAMMA:
-            coverage[PER_TRIAL_ROW] = format_coverage(ids, by_form)
+            coverage[prefix + PER_TRIAL_ROW] = format_coverage(ids, by_form)
         for selection in selections:
             rows = []
             for i in range(len(ids)):
@@ -209,9 +214,15 @@ def per_trial_grids(models, states, values, ids, coverage, convert, ablations=()
                         included = list(choice['weights'])
                         weights = [choice['weights'][n] for n in included]
                 answers = bayesian.posterior_answers([by_form[n][i] for n in included], states[i], weights)
-                rows.append(convert(f'{selection}/{PER_TRIAL_ROW}', i, answers, gamma))
+                rows.append(convert(f'{prefix}{selection}/{PER_TRIAL_ROW}', i, answers, gamma))
             grids[selection][gamma] = rows
-    return grids
+    return {prefix + selection: grid for selection, grid in grids.items()}
+
+
+def trial_values(models, costs, ids):
+    """Return each trial's value choices (value_choices) from the formats' models and entry counts."""
+    return [dict(id=t, **value_choices({name: rows[i] for name, rows in models.items()}, costs[i]))
+            for i, t in enumerate(ids)]
 
 
 def baseline_ratings(folder, task, ids, ratings_file=None):
@@ -243,9 +254,10 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     given formats.
 
     ablations names the ablations to add (ABLATIONS): the rows of an alternative to component 0's value score
-    (rating_agreement reads the per-trial choices run_task saved), or with fitted_gamma, for every row, gamma
-    fitted leave-one-trial-out over GAMMAS. With trial_ids, read the readings that run_task wrote for the same
-    trial selection.
+    (rating_agreement reads the per-trial choices run_task saved); every row of the model recomputed with other
+    reading weights (rule_check asks for each trial's rules and each reading's answers, behaviour_explanation
+    needs no request); or with fitted_gamma, for every row, gamma fitted leave-one-trial-out over GAMMAS. With
+    trial_ids, read the readings that run_task wrote for the same trial selection.
     """
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
@@ -284,6 +296,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     headers = [forced_choice.header(t['instructions'], config.introduction) if t.get('instructions') else prefix
                for t in data['trials']]
     stimuli = [stimulus(t, config.representation) for t in data['trials']]
+    pictures = [len(t['images']) for t in data['trials']]
     weights = {}
     for name in names:
         key = f'format_choice/{name}'
@@ -306,8 +319,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     costs = [{name: len(representations[t]['formats'][f'format_choice/{name}']['entries'])
               for name in models if f'format_choice/{name}' in representations.get(t, {}).get('formats', {})}
              for t in ids]
-    values = [dict(id=t, **value_choices({name: rows[i] for name, rows in models.items()}, costs[i]))
-              for i, t in enumerate(ids)]
+    values = trial_values(models, costs, ids)
     if rating_choices is not None:
         for t, chosen in zip(ids, rating_choices, strict=True):
             if chosen is None:
@@ -316,9 +328,25 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
             elif chosen not in models:
                 failures.append(dict(kind='rating_agreement_choice_not_inferred', trial=t, candidate=chosen,
                                      reason='the chosen format is not among --candidates'))
+    weightings = {}
+    if 'rule_check' in ablations:
+        readings = [{name: representations.get(t, {}).get('readings', {}).get(f'format_choice/{name}', [])
+                     for name in names} for t in ids]
+        checks = rule_check.check_trials(client, ids, headers, [trial['environment'] for trial in trials], readings,
+                                         pictures, failures)
+        weightings.update(check_weightings('rule_check', rule_check.answer_counts(checks, names)))
+    if 'behaviour_explanation' in ablations:
+        weightings['behaviour_explanation'] = behaviour_weighting(models)
     fitted = 'fitted_gamma' in ablations
-    grids = per_trial_grids(models, states, values, ids, coverage, convert, ablations, rating_choices,
-                            GAMMAS if fitted else (REFERENCE_GAMMA,))
+    gammas = GAMMAS if fitted else (REFERENCE_GAMMA,)
+    grids = per_trial_grids(models, states, values, ids, coverage, convert, ablations, rating_choices, gammas)
+    weighted = {}
+    for weighting, log_weights in weightings.items():
+        weighted_models = reweighted(models, log_weights)
+        weighted_values = trial_values(weighted_models, costs, ids)
+        grids.update(per_trial_grids(weighted_models, states, weighted_values, ids, coverage, convert,
+                                     gammas=gammas, weighting=weighting))
+        weighted[weighting] = dict(weights=mixture_weights(weighted_models), value=weighted_values)
     for selection, predictions in grids.items():
         key = f'format_choice/{selection}/{PER_TRIAL_ROW}'
         ratings[key] = predictions[REFERENCE_GAMMA]
@@ -331,6 +359,10 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
                ('ratings', dict(ids=ids, ratings=ratings))]
     if fitted:
         outputs.append(('sharpness', sharpness))
+    if 'rule_check' in ablations:
+        outputs.append(('rule_check', checks))
+    if weighted:
+        outputs.append(('reading_weights', weighted))
     for key, value in outputs:
         save(out / f'{key}.json', value)
     aligned = {k: [row or dict.fromkeys(tags) for row in rows] for k, rows in ratings.items()}

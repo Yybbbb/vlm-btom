@@ -2,7 +2,7 @@
 
 ## How the model works {#flowcharts}
 
-For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, change how component 0 combines the formats or fit γ.
+For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, change how component 0 combines the formats, weight the readings otherwise, or fit γ.
 
 ```mermaid
 flowchart TB
@@ -54,6 +54,7 @@ flowchart TB
 | Key steps and environment | Ask each reading for its key steps; build each trial's environment from its first reading with valid key steps. |
 | States and likelihood (4–6) | One state proposal per trial; one option question per state × key step × reading. |
 | Predict (7–8) | Bayes per reading at γ = 1, readings mixed within a format, formats weighted or picked by V(R) for each λ; one row per single format as well. |
+| Reading weights (ablations) | Only with `--ablations rule_check` (one rules request per trial, one check per reading) or `behaviour_explanation` (no request): every row again with those [reading weights](reading-weights.md). |
 | Evaluate | Compare predictions with participant means per question and per headline scope, with coverage and Wu outcome strata. |
 
 Use the same model for both runs. Replace `<task>` with the task ID.

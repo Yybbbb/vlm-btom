@@ -26,7 +26,7 @@ for task in wu1 wu2 aboody1 aboody2 baker1; do
 done
 ```
 
-[消融](code/bayesian-inference.zh.md#ablations)默认关闭。如需加入，给 `run_task` 加 `--ablations rating_agreement`，给 `infer_mental_states` 加 `--ablations equal_mixing rating_agreement fitted_gamma`（可任选其中几项）。开启 `fitted_gamma` 时，γ 在全部试次上逐试次留一拟合。
+[消融](code/bayesian-inference.zh.md#ablations)默认关闭。如需加入，给 `run_task` 加 `--ablations rating_agreement`，给 `infer_mental_states` 加 `--ablations equal_mixing rating_agreement rule_check behaviour_explanation fitted_gamma`（可任选其中几项）；`rule_check` 每个试次发 1 + 读法数个思考请求，其余不发请求。开启 `fitted_gamma` 时，γ 在全部试次上逐试次留一拟合。
 
 固定读图器是单独的命令，模型不使用它们：对 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1` 或 `baker2` 运行 `cmd read_scenes "$task"`。
 
@@ -97,6 +97,8 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | `mental_states/value.json` | 逐试次逐格式记录 P(a ∣ R)、条目数 C(R)，以及每个 λ 下的价值 V(R)、重新归一化的 exp(V(R)) 和最佳格式。 |
 | `mental_states/{ratings,coverage,diagnostics}.json` | 按试次排列的预测（`frames/forced_choice` 复制自 `run_task`）、各试次缺失的格式及失败细节。 |
 | `mental_states/sharpness.json` | 仅 `fitted_gamma` 消融：按试次列出每一行拟合的 γ。 |
+| `mental_states/rule_check.json` | 仅 `rule_check` 消融。逐试次记录规则，并按格式列出每份读法的 yes/no 回答及 v（“no”的个数）和 n，或没有回答的原因。 |
+| `mental_states/reading_weights.json` | 仅 `rule_check` 或 `behaviour_explanation` 消融。逐权重方案按格式和试次列出每份读法重新归一化后的权重，以及与 `value.json` 相同的价值选择。 |
 | `mental_states/summary.md`, `mental_states/summary.json` | 点估计、有限试次–问题对数、缺失预测及 Wu 结局分层。 |
 
 ### 两种评分流程共用的评估程序
@@ -120,6 +122,6 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | `build_baker_tasks` | 构建两个任务。内部选项 `--read-mat` 在 data-build 依赖环境内执行转换。 |
 | `read_scenes TASK` | 固定读图器，与模型无关。可用 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1`、`baker2`。`--cache-only` 仅读缓存回复。 |
 | `run_task TASK` | `--cache-only` 仅用已有回复；非重放时 `--send-baseline-requests` 允许新的仅 VLM 请求。`--trials ID ...` 选取已知试次，默认全部试次。`--validity-only` 要求 `--trials`，仅运行提案与读图。`--ablations rating_agreement` 另对读法评分并保存评分一致性选择。 |
-| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 equal_mixing、rating_agreement、fitted_gamma 中一项或多项，默认不传。`--cache-only` 仅读缓存。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
+| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 equal_mixing、rating_agreement、rule_check、behaviour_explanation、fitted_gamma 中一项或多项，默认不传。`--cache-only` 仅读缓存。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
 
 `run_task` 接受全部六个任务名。

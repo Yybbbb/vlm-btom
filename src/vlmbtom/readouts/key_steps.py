@@ -78,7 +78,7 @@ def request_steps(client, prefix, text, candidate, agent, moves, pictures):
     prompt = join(prefix, text + KEY_STEPS.format(
         agent=agent, moves="\n".join(f"- {move}" for move in moves), pictures=numbering))
     return thinking_json(client, prompt, REPLY_KEYS, KEY_STEPS_THINKING_BUDGET,
-                         lambda reply: check_reply(reply, candidate, moves, pictures))
+                         lambda reply: check_reply(reply, candidate, moves, pictures), "key-step")
 
 
 def situation(record, candidate, stimulus, agent, picture, pictures, revealing):
@@ -172,6 +172,15 @@ def rate(client, prefix, readings, states, agent, stimulus, pictures, failures):
     for index, (record, issues) in enumerate(ordered_map(client, score, readings)):
         records.append(record)
         failures.extend(dict(issue, reading_index=index) for issue in issues)
+    return mixed(records)
+
+
+def mixed(records):
+    """Return the model list used by Bayes for one format from its reading records.
+
+    The readings with a posterior and a positive weight are mixed by their renormalized weights; P(a | R) is
+    their weighted mean marginal likelihood. Without such a reading the format has no posterior.
+    """
     model = dict(readings=records, posterior=None, marginal_likelihood=None)
     usable = [r for r in records if r["posterior"] is not None and r["weight"] > 0]
     if usable:
