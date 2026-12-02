@@ -18,8 +18,9 @@
 | `rule_check.py` | `check_trials` | [规则检查](rule-check.zh.md)消融（组件 2）：每个试次的规则、每份读法的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `picture_agreement.py` | `claims`, `check_trials` | [图像一致性](picture-agreement.zh.md)消融（组件 3）：每份读法的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `whole_reading_match.py` | `check_trials` | [整份读法匹配](whole-reading-match.zh.md)消融（A/B 检查）：每份读法与图片相符的 P(Yes)。 |
-| `structured_predictive_check.py` | `entry_roles`, `prediction_prompt`, `check_trials` | [预测检查](predictive-check.zh.md)消融（组件 3），逐步与整体前推：每份读法的预测、由此得到的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
-| `reweighting.py` | `answer_counts`, `check_weightings`, `match_weighting`, `behaviour_weighting`, `reweighted` | 读法权重消融：权重 ε^v、ε^(v/n)、P(Yes) 或 P(a ∣ z)，在格式内重新归一化；再用这些权重重新混合各格式的模型。 |
+| `structured_predictive_check.py` | `entry_roles`, `described_state`, `prediction_prompt`, `run_trials`, `check_trials` | [结构化预测检查](predictive-check.zh.md#structured)消融（组件 3），逐步与整体前推：每份读法的预测、由此得到的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。条目角色、状态文字和两种模式的调度与自由文本检查共用。 |
+| `free_text_predictive_check.py` | `prediction_prompt`, `comparison_prompt`, `check_trials` | [自由文本预测检查](predictive-check.zh.md#free-text)消融（组件 3），逐步与整体前推：每份读法对后续图片的描述、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
+| `reweighting.py` | `answer_counts`, `check_weightings`, `match_weighting`, `behaviour_weighting`, `rule_check_combinations`, `reweighted` | 读法权重消融：权重 ε^v、ε^(v/n)、P(Yes) 或 P(a ∣ z)，以及规则检查与某项组件 3 检查的组合权重，在格式内重新归一化；再用这些权重重新混合各格式的模型。 |
 
 输入缺失、传输失败或选项字母不在前五个对数概率中时，答案缺失（null），记入诊断并不参与评分。
 

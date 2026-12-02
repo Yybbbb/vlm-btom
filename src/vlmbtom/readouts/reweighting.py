@@ -1,12 +1,14 @@
 """Reading weights of the ablations of components 2-3, replacing the model's equal weights offline.
 
-A check whose answers are stated yes/no (the rule check, picture agreement, the structured predictive check) gives a
-reading n answers, v of them "no". Its weight is epsilon ** v by count, or epsilon ** (v / n) by share (1 when
-n = 0), at every epsilon in EPSILONS. The whole-reading match gives a reading its P(Yes); behaviour weighting its
-P(a | z), the marginal likelihood at gamma = 1. A reading without a result has no weight in that ablation's rows;
-it is never given a neutral one. Weights are kept as logarithms, since 0.01 ** v underflows to zero for a few
-hundred answers, and renormalized over a format's readings in the trial from their differences to the largest,
-which therefore never underflows; a reading far below the largest can still get weight 0.0, too small to represent.
+A check whose answers are stated yes/no (the rule check, picture agreement, the structured and the free-text
+predictive checks) gives a reading n answers, v of them "no". Its weight is epsilon ** v by count, or
+epsilon ** (v / n) by share (1 when n = 0), at every epsilon in EPSILONS. The whole-reading match gives a reading its
+P(Yes); behaviour weighting its P(a | z), the marginal likelihood at gamma = 1. With the rule check and a component 3
+check both on, their combination weights a reading by the product of its two weights (rule_check_combinations). A
+reading without a result has no weight in that ablation's rows; it is never given a neutral one. Weights are kept as
+logarithms, since 0.01 ** v underflows to zero for a few hundred answers, and renormalized over a format's readings in
+the trial from their differences to the largest, which therefore never underflows; a reading far below the largest
+can still get weight 0.0, too small to represent.
 """
 import math
 
@@ -40,6 +42,32 @@ def check_weightings(check, counts):
         name: [[None if count is None else log_check_weight(*count, counting, epsilon) for count in readings]
                for readings in rows] for name, rows in counts.items()}
         for counting in COUNTINGS for epsilon in EPSILONS}
+
+
+def rule_check_combinations(weightings, check):
+    """Return the rule check's weightings combined with those of the component 3 check named check, both in
+    weightings: per format, trial and reading the sum of the two log weights (the product of the weights), None for a
+    reading without a result in either.
+
+    Matching weightings only: a check with stated answers pairs by count with by count and by share with by share at
+    the same epsilon (rule_check_and_<check>_<counting>_eps_<epsilon>); the whole-reading match pairs its P(Yes) with
+    each of the rule check's six (rule_check_<counting>_eps_<epsilon>_and_whole_reading_match). Six either way.
+    """
+    combined = {}
+    for counting in COUNTINGS:
+        for epsilon in EPSILONS:
+            rule = f"rule_check_{counting}_eps_{epsilon:g}"
+            if check == "whole_reading_match":
+                combined[f"{rule}_and_{check}"] = _product(weightings[rule], weightings[check])
+            else:
+                combined[f"rule_check_and_{check}_{counting}_eps_{epsilon:g}"] = _product(
+                    weightings[rule], weightings[f"{check}_{counting}_eps_{epsilon:g}"])
+    return combined
+
+
+def _product(first, second):
+    return {name: [[None if a is None or b is None else a + b for a, b in zip(one, other, strict=True)]
+                   for one, other in zip(rows, second[name], strict=True)] for name, rows in first.items()}
 
 
 def behaviour_weighting(models):

@@ -27,6 +27,9 @@ the predicted values as its claims, each per picture ("In picture t, <entry> is 
 per claim; one correction. A reading with no predicted entry or no agent entry, or whose prediction or comparison
 fails, gets no result and a recorded failure (invalid_<check>). A reading whose predictions the pictures do not
 show is only down-weighted (reweighting), never read again.
+
+The free-text predictive check (free_text_predictive_check) reuses the entry roles, the state and the agent entries
+(described_state), the per-step picture (step_stimulus) and the scheduling of both modes (run_trials).
 """
 import json
 
@@ -47,8 +50,9 @@ PREDICTION_THINKING_BUDGET = 8000
 PREDICTION_REPLY_TOKENS = 12000
 COMPARISON_THINKING_BUDGET = 8000
 COMPARISON_REPLY_TOKENS = 8256
-# After the instruction text: the format, the state and the agent entries, then the request.
-PREDICTION = """
+# After the instruction text, in both predictive checks' prediction requests: the format, the state and the agent
+# entries (described_state). The structured check's request follows.
+STATE_AND_MOVES = """
 
 A written description of one {noun}, with pictures numbered from 0 to {last}, uses these definitions:
 {context}
@@ -60,7 +64,8 @@ whole (undetermined or null: the description does not determine it):
 
 The agents' entries in the description (entries with an actor): each one recorded per picture or as a collection with
 one item per picture, at pictures {start} to {end}; each other one whole:
-{moves}
+{moves}"""
+PREDICTION_REQUEST = """
 
 Predict what {asked} should show, from the state and the agents' entries above and the task's rules in the
 instructions: the value of each entry without an actor recorded per picture or as a collection with one item per
@@ -68,6 +73,8 @@ picture {at}, as its definition and the coordinate frame give it. Use null for a
 Return JSON {template} with one item {per}."""
 # Caption of the one picture a per-step comparison shows.
 STEP_CAPTION = "The picture labelled Frame {picture} is frame {picture} of one {noun}, with frames numbered from 0."
+# The reason a reading of a format without an entry with an actor gets no request.
+NO_AGENT_ENTRY = "the format has no entry with an actor"
 
 
 def entry_roles(record, candidate, pictures):
@@ -113,12 +120,20 @@ def state_and_moves(record, candidate, pictures, start, end):
     return state, moves
 
 
+def described_state(record, candidate, pictures, noun, start, end):
+    """Return the text both predictive checks' prediction requests give after the instruction text: the format's
+    objects, frame and definitions, the state at picture start and the agent entries at pictures start to end."""
+    state, moves = state_and_moves(record, candidate, pictures, start, end)
+    names = [entry["name"] for entry in candidate["entries"]]
+    return STATE_AND_MOVES.format(noun=noun, last=pictures - 1, context=format_context(candidate, names), start=start,
+                                  end=end, state="\n".join(state), moves="\n".join(moves))
+
+
 def prediction_prompt(prefix, record, candidate, pictures, noun, start, asked):
     """Return the prediction request, text only: the instruction text prefix, the format's objects, frame and
     definitions, the state at picture start and the agent entries at pictures start to the last of asked, and the
     request for the reading's predicted entries' values at the pictures asked (each after start)."""
     _, predicted = entry_roles(record, candidate, pictures)
-    state, moves = state_and_moves(record, candidate, pictures, start, asked[-1])
     template = {"predictions": {entry["name"]: [item_hint(entry)] * len(asked) for entry in predicted}}
     if len(asked) == 1:
         wording = dict(asked=f"picture {asked[0]}", at=f"at picture {asked[0]}",
@@ -126,11 +141,8 @@ def prediction_prompt(prefix, record, candidate, pictures, noun, start, asked):
     else:
         wording = dict(asked=f"pictures {asked[0]} to {asked[-1]}", at="at each of these pictures",
                        per=f"per picture from {asked[0]} to {asked[-1]} in each list, in order")
-    names = [entry["name"] for entry in candidate["entries"]]
-    return join(prefix, PREDICTION.format(
-        noun=noun, last=pictures - 1, context=format_context(candidate, names), start=start, end=asked[-1],
-        state="\n".join(state), moves="\n".join(moves), template=json.dumps(template, ensure_ascii=False),
-        **wording))
+    request = PREDICTION_REQUEST.format(template=json.dumps(template, ensure_ascii=False), **wording)
+    return join(prefix, described_state(record, candidate, pictures, noun, start, asked[-1]) + request)
 
 
 def check_predictions(reply, record, candidate, pictures, asked):
@@ -198,24 +210,38 @@ def _not_applicable(record, candidate, pictures):
         return ("the reading has no entry without an actor recorded per picture or as a collection with one item per "
                 "picture")
     if not agents:
-        return "the format has no entry with an actor"
+        return NO_AGENT_ENTRY
     return None
 
 
 def check_trials(client, check, ids, headers, stimuli, environments, records, formats, noun, failures):
-    """Run the structured predictive check named check (PER_STEP or ROLLED_FORWARD) on every reading of every trial
-    with an environment; every trial has several pictures (infer_mental_states refuses the check otherwise).
+    """Run the structured predictive check named check (PER_STEP or ROLLED_FORWARD) with run_trials. Return one record
+    per trial: by format, each reading's predictions, claims and answers (per step: one item per step) with v (the
+    number of "no") and n (of answers), or the reason it has none."""
+    return run_trials(client, check, check == PER_STEP, predict_and_compare, _not_applicable, ids, headers, stimuli,
+                      environments, records, formats, noun, failures)
 
-    headers hold the instruction text, stimuli the trial's pictures (inputs.Stimulus), environments the trial's
-    environment (None without one: its readings are not checked), records the reading records by format, formats
-    the format by name and noun what one trial shows ("animation"). Return one record per trial: by format, each
-    reading's predictions, claims and answers (per step: one item per step) with v (the number of "no") and n (of
-    answers), or the reason it has none. Readings without a result are recorded in failures (invalid_<check>).
+
+def run_trials(client, check, per_step, ask, not_applicable, ids, headers, stimuli, environments, records, formats,
+               noun, failures):
+    """Run the predictive check named check, per step or rolled forward, on every reading of every trial with an
+    environment; the structured and the free-text check both use it. Every trial has several pictures
+    (infer_mental_states refuses the checks otherwise).
+
+    Per step, one job per step t -> t + 1 of a reading: from the state at t, ask for picture t + 1 and compare picture
+    t + 1 alone (step_stimulus). Rolled forward, one job per reading: from the state at picture 0, ask for every later
+    picture and compare every picture. ask(client, prefix, record, candidate, shown, noun, start, asked, compared)
+    returns one job's record with its answers and error; not_applicable(record, candidate, pictures) the reason a
+    reading gets no request, or None. headers hold the instruction text, stimuli the trial's pictures
+    (inputs.Stimulus), environments the trial's environment (None without one: its readings are not checked), records
+    the reading records by format, formats the format by name and noun what one trial shows ("animation"). Return one
+    record per trial: by format, each reading's job records (per step: one item per step, with the picture asked)
+    with v (the number of "no") and n (of answers), or the reason it has none; one failed step leaves the reading
+    without a result. Readings without a result are recorded in failures (invalid_<check>).
     """
-    per_step = check == PER_STEP
     readings = [(i, name, j) for i in range(len(ids)) if environments[i] is not None
                 for name, found in records[i].items() for j in range(len(found))
-                if _not_applicable(found[j], formats[i][name], stimuli[i].frame_count) is None]
+                if not_applicable(found[j], formats[i][name], stimuli[i].frame_count) is None]
     jobs = [(i, name, j, t) for i, name, j in readings
             for t in (range(stimuli[i].frame_count - 1) if per_step else [None])]
 
@@ -226,8 +252,7 @@ def check_trials(client, check, ids, headers, stimuli, environments, records, fo
             start, asked, compared = t, [t + 1], step_stimulus(shown, t + 1, noun)
         else:
             start, asked, compared = 0, list(range(1, shown.frame_count)), shown
-        return predict_and_compare(client, headers[i], records[i][name][j], formats[i][name], shown, noun, start,
-                                   asked, compared)
+        return ask(client, headers[i], records[i][name][j], formats[i][name], shown, noun, start, asked, compared)
 
     replies = dict(zip(jobs, ordered_map(client, run, jobs), strict=True))
     results = []
@@ -239,7 +264,7 @@ def check_trials(client, check, ids, headers, stimuli, environments, records, fo
                 if environments[i] is None:
                     checked[name].append(dict(error="the trial has no environment", broken=None, answered=None))
                     continue
-                reason = _not_applicable(found[j], formats[i][name], stimuli[i].frame_count)
+                reason = not_applicable(found[j], formats[i][name], stimuli[i].frame_count)
                 if reason is not None:
                     result = dict(error=reason)
                 elif per_step:

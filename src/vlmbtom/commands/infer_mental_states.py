@@ -12,11 +12,11 @@ from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
                                         scope_tags)
-from vlmbtom.readouts import (bayesian, forced_choice, key_steps, picture_agreement, rule_check,
-                               structured_predictive_check, whole_reading_match)
+from vlmbtom.readouts import (bayesian, forced_choice, free_text_predictive_check, key_steps, picture_agreement,
+                               rule_check, structured_predictive_check, whole_reading_match)
 from vlmbtom.readouts.inputs import stimulus, with_question
 from vlmbtom.readouts.reweighting import (answer_counts, behaviour_weighting, check_weightings, match_weighting,
-                                          mixture_weights, reweighted)
+                                          mixture_weights, reweighted, rule_check_combinations)
 from vlmbtom.representation.format_choice.proposer import CANDIDATES
 from vlmbtom.representation.format_choice.situation import environment
 from vlmbtom.inference import rating_scale, value_scores
@@ -37,9 +37,12 @@ VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
 # Ablations, off by default: alternatives to component 0's value score (with the row each adds), reading weights in
 # place of the equal ones (each adds every row of the model, recomputed), and fitted gamma.
 FORMAT_CHOICE_ABLATIONS = {"equal_mixing": "all_formats_mixed", "rating_agreement": "chosen_by_rating_agreement"}
-READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", *structured_predictive_check.CHECKS,
+PREDICTIVE_CHECKS = (*structured_predictive_check.CHECKS, *free_text_predictive_check.CHECKS)
+READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", *PREDICTIVE_CHECKS,
                             "behaviour_explanation")
 ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *READING_WEIGHT_ABLATIONS, "fitted_gamma")
+# The component 3 checks: with the rule check also on, each adds the rows of their combination.
+COMPONENT_3_CHECKS = ("picture_agreement", "whole_reading_match", *PREDICTIVE_CHECKS)
 
 
 def reading_weights(record, key):
@@ -261,7 +264,9 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     reading weights (rule_check asks for each trial's rules and each reading's answers, picture_agreement asks each
     reading's claims against the pictures, whole_reading_match asks whether each reading matches the pictures, the
     structured predictive checks ask each reading's predicted values per step or rolled forward and whether the
-    pictures show them, behaviour_explanation needs no request); or with fitted_gamma, for every row, gamma fitted
+    pictures show them, the free-text predictive checks ask for a description of each later picture and whether the
+    picture matches it, behaviour_explanation needs no request; with rule_check and a component 3 check both on,
+    every row also with the product of their weights, no request); or with fitted_gamma, for every row, gamma fitted
     leave-one-trial-out over GAMMAS. With trial_ids, read the readings that run_task wrote for the same trial
     selection. The predictive checks are refused for a task with a trial of one picture.
     """
@@ -279,7 +284,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         if missing or not trials:
             raise ValueError(f"Unknown trial IDs: {sorted(missing)}")
         data = dict(data, trials=trials)
-    predictive = [check for check in structured_predictive_check.CHECKS if check in ablations]
+    predictive = [check for check in PREDICTIVE_CHECKS if check in ablations]
     if predictive and any(len(trial['images']) < 2 for trial in data['trials']):
         raise ValueError(f"The predictive check ({', '.join(predictive)}) does not apply to {task}: it needs trials "
                          "of several pictures")
@@ -358,13 +363,24 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         checks['whole_reading_match'] = whole_reading_match.check_trials(client, ids, headers, stimuli, environments,
                                                                          readings, failures)
         weightings['whole_reading_match'] = match_weighting(checks['whole_reading_match'], names)
-    for check in predictive:
-        checks[check] = structured_predictive_check.check_trials(client, check, ids, headers, stimuli, environments,
-                                                                 records, formats, config.representation.STIMULUS,
-                                                                 failures)
-        weightings.update(check_weightings(check, answer_counts(checks[check], names)))
+    for check in structured_predictive_check.CHECKS:
+        if check in ablations:
+            checks[check] = structured_predictive_check.check_trials(
+                client, check, ids, headers, stimuli, environments, records, formats, config.representation.STIMULUS,
+                failures)
+            weightings.update(check_weightings(check, answer_counts(checks[check], names)))
+    for check in free_text_predictive_check.CHECKS:
+        if check in ablations:
+            checks[check] = free_text_predictive_check.check_trials(
+                client, check, ids, headers, stimuli, environments, records, formats, config.representation.STIMULUS,
+                failures)
+            weightings.update(check_weightings(check, answer_counts(checks[check], names)))
     if 'behaviour_explanation' in ablations:
         weightings['behaviour_explanation'] = behaviour_weighting(models)
+    if 'rule_check' in ablations:
+        for check in COMPONENT_3_CHECKS:
+            if check in ablations:
+                weightings.update(rule_check_combinations(weightings, check))
     fitted = 'fitted_gamma' in ablations
     gammas = GAMMAS if fitted else (REFERENCE_GAMMA,)
     grids = per_trial_grids(models, states, values, ids, coverage, convert, ablations, rating_choices, gammas)
