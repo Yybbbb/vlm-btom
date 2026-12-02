@@ -103,7 +103,7 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 
 | Path | Contents |
 | --- | --- |
-| `references.json` | Aligned trial IDs, question tags, participant means and the constant. Files go beside the ratings being scored. |
+| `references.json` | Aligned trial IDs, question tags, participant means and the `constant` row, the proposal's floor, which summaries label Random (constant). Files go beside the ratings being scored. |
 | `metrics.json` | Pearson r and MAE with trial-bootstrap intervals by question and group, and pooled only when every question shares one scale. |
 | `split_half.json` | Participant split-half agreement, its interval, MAE and corrected reliability. |
 

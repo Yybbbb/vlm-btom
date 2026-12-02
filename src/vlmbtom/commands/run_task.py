@@ -9,7 +9,7 @@ from types import ModuleType
 from math import isfinite
 from time import monotonic
 
-from vlmbtom.evaluation.scoring import headline_scopes, participant_targets, summary_table, score
+from vlmbtom.evaluation.scoring import CONSTANT_LABEL, headline_scopes, participant_targets, summary_table, score
 from vlmbtom.readouts import forced_choice
 from vlmbtom.readouts.inputs import measure_inputs, stimulus
 from vlmbtom.representation import wu as wu_representation
@@ -205,7 +205,7 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
             if name.startswith("VLM alone"):
                 name = BASELINE
             cell = {"Series": "Trials with a missing answer", "---": "---",
-                    "constant": 0}.get(name, missing.get(name, "—"))
+                    CONSTANT_LABEL: 0}.get(name, missing.get(name, "—"))
             parts.append(f"{line} {cell} |\n")
         summary = "".join(parts)
     save_text(out / "summary.md", summary)

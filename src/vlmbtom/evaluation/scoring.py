@@ -12,6 +12,8 @@ PARTICIPANT_SPLITS = 1_000
 RESAMPLING_SEED = 0
 INTERVAL_PERCENTILES = (2.5, 97.5)
 NOTE = "Direct and Bayesian ratings."
+# The constant row is the proposal's floor, its "Random" condition; summaries show it under this label.
+CONSTANT_LABEL = "Random (constant)"
 
 
 def paired_statistics(predicted, observed):
@@ -106,7 +108,8 @@ def split_half(matrix, queries, groups, failures):
 
 
 def reference_rows(data, ids):
-    """Return the constant row for ids: each question's scale midpoint, or 1/n in a group of n questions in data."""
+    """Return the constant row for ids, the proposal's floor: each question's scale midpoint, or 1/n in a group of
+    n questions in data."""
     queries = data["queries"]
     tags = [query["tag"] for query in queries]
     midpoint = [(query["min"] + query["max"]) / 2 for query in queries]
@@ -219,20 +222,21 @@ def score(out, data, human, ratings, failures, contrasts):
 
 
 def summary_table(scores, count, headline):
-    """Format headline and question scores of the VLM-alone baseline and the constant over count trials.
+    """Format headline and question scores of the VLM-alone baseline and the constant row (labelled Random, the
+    proposal's floor) over count trials.
 
     headline names the scopes that pool questions (pooled, or each group); intervals are shown for them.
     A missing series shows dashes.
     """
     first = scores[headline[0]] if headline else next(iter(scores.values()))
-    series = ["frames/forced_choice", "constant"]
+    labels = {"frames/forced_choice": "VLM alone (frames/forced_choice)", "constant": CONSTANT_LABEL}
     columns = ["Series"]
     columns.extend(f"{scope} {metric} [95%]" for scope in headline for metric in ("r", "MAE"))
     columns.extend(f"{tag} {metric}" for tag in scores if tag not in headline for metric in ("r", "MAE"))
     columns.append("Trials")
     rows = [columns, ["---"] * len(columns)]
-    for name in series:
-        cells = ["VLM alone (frames/forced_choice)" if name == series[0] else name]
+    for name, label in labels.items():
+        cells = [label]
         for scope, summary in scores.items():
             metrics = summary["metrics"].get(name, {})
             for metric in ("r", "mae"):

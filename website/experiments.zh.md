@@ -103,7 +103,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 
 | 路径 | 内容 |
 | --- | --- |
-| `references.json` | 与待评估评分同目录，含对齐的试次标识、问题标签、被试均值与常数。 |
+| `references.json` | 与待评估评分同目录，含对齐的试次标识、问题标签、被试均值与 `constant` 行，即项目说明中的分数下限，摘要中标为 Random (constant)。 |
 | `metrics.json` | 逐题、分组的 Pearson r、MAE 和试次自助抽样区间，仅当所有问题量表相同时给出合并结果。 |
 | `split_half.json` | 被试分半一致性、区间、MAE 和校正信度。 |
 

@@ -1,14 +1,27 @@
-"""Render a reading as it stood before the agent acted: only what existed before the step.
+"""Render the parts of a reading shown before a step, kept by entry kind; they can still carry hindsight.
 
-The texts give object names, the frame's geometry, and entry names, kinds and values up to the step.
+The texts give object names, the frame's geometry, and entry names, kinds and values.
 They leave out recognition cues, entry definitions and the frame's description, which the format's
 author wrote after seeing the whole trial, and every object or entry named in revealing (the names
 the key-step reply gave as showing the agent's action), whatever its kind.
 
-In a trial of several pictures, a series is an entry recorded per picture or a collection with one
-item per picture; it is cut at the step. Any other collection cannot be placed in time: one of
-positions or segments (a layout such as walls) is kept, any other (states, counts or labels over
-the animation) is left out.
+Of the other entries they keep only
+- series, cut at the step: an entry recorded per picture or, in a trial of several pictures, a
+  collection with one item per picture;
+- entries without an actor holding a position or segment, or a collection of them (a layout such as
+  walls), shown whole.
+Every other entry is left out: a single number, boolean or enum, a collection of other items, and an
+entry with an actor that is not a series. Facts from before the action that are not positions or
+segments (which truck is in which spot) are left out with them: a loss by design, not a leak.
+
+Known open gap, not fixed: entries are kept by kind, not by the time they describe.
+- A kept position or segment can be where an agent ended up or its whole path, recorded as one value
+  without an actor (wu1 red_final_cell, blue_final_cell; baker1 harold_end, harold_path; aboody1
+  arrow_segment, arrow_tip; aboody2 route, ship_end).
+- A series recorded as changes between pictures (a box's move per picture) is cut at the step but can
+  still hold the change that shows the scored move.
+The only guard is revealing, which the VLM writes and can miss. The texts' opening lines ("These
+entries describe the ... before ... acts", "... up to picture ...") are therefore not guaranteed.
 """
 import json
 
@@ -35,10 +48,10 @@ def _entry(entry, value):
 
 
 def _values(record, candidate, revealing, pictures):
-    """Yield each shown entry with its whole value and whether it is a series over the pictures.
+    """Yield each kept entry with its whole value and whether it is a series over the pictures.
 
-    Entries named in revealing are left out; so are entries with an actor that are not series, and,
-    with several pictures, collections that are neither series nor geometry.
+    Kept: series, and entries without an actor whose value or items are positions or segments; never
+    an entry named in revealing.
     """
     for entry in candidate["entries"]:
         if entry["name"] in revealing:
@@ -46,17 +59,16 @@ def _values(record, candidate, revealing, pictures):
         value = record[entry["name"]]
         series = entry["kind"] == "per_picture" or (
             pictures > 1 and entry["kind"] == "collection" and isinstance(value, list) and len(value) == pictures)
-        if not series and ("actor" in entry or (pictures > 1 and entry["kind"] == "collection"
-                                                and entry["item_kind"] not in GEOMETRY)):
-            continue
-        yield entry, value, series
+        if series or ("actor" not in entry and entry.get("item_kind", entry["kind"]) in GEOMETRY):
+            yield entry, value, series
 
 
 def environment(record, candidate, stimulus, agent, revealing=(), pictures=1):
-    """Render object names, frame and the entries without an actor, as they were before the agent acted.
+    """Render object names, frame and the kept entries without an actor, for the text before the agent acts.
 
     A series shows only its value at the first picture; a per_picture value that is not a list
-    cannot be placed in time and shows as undetermined.
+    cannot be placed in time and shows as undetermined. The opening line says the entries describe
+    the stimulus before agent acts; a kept entry can still carry hindsight (module docstring).
     """
     lines = [f"These entries describe the {stimulus} before {agent} acts. "
              "Entries recorded per picture give the first picture only:", *_layout(candidate, revealing)]

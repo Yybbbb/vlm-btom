@@ -50,7 +50,7 @@ plugins:
             Format choice: 表征格式选择
             Bayesian inference: 贝叶斯推断
             Representation: 表征
-            Measuring tools and scoring: 测量工具与评分
+            Scoring: 评分
             VLM client and configuration: VLM 客户端与配置
 nav:
   - Overview: index.md
@@ -66,6 +66,6 @@ nav:
       - Representation: code/representation.md
       - Format choice: code/format-choice.md
       - Bayesian inference: code/bayesian-inference.md
-      - Measuring tools and scoring: code/scoring.md
+      - Scoring: code/scoring.md
       - VLM client and configuration: code/client.md
   - Proposal: proposal.md

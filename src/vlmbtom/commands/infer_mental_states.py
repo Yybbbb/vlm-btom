@@ -10,7 +10,8 @@ import numpy as np
 
 from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
-from vlmbtom.evaluation.scoring import paired_statistics, participant_targets, reference_rows, score, scope_tags
+from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
+                                        scope_tags)
 from vlmbtom.readouts import bayesian, forced_choice, key_steps
 from vlmbtom.readouts.inputs import stimulus, with_question
 from vlmbtom.representation.format_choice.proposer import CANDIDATES
@@ -339,7 +340,8 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
 
 
 def write_summary(out, data, means, ratings, scores):
-    """Count coverage on all trials, then compute Wu outcome strata offline."""
+    """Count coverage on all trials, then compute Wu outcome strata offline. summary.md shows the constant row as
+    Random, the proposal's floor."""
     tags = [q['tag'] for q in data['queries']]
     trials = data['trials']
     distributions = [g for g in data.get('groups', []) if g['kind'] == 'distribution']
@@ -368,8 +370,9 @@ def write_summary(out, data, means, ratings, scores):
                 r = paired_statistics(values[keep], target[keep])[0] if keep.sum() >= 2 else np.nan
                 record[label] = float(r) if np.isfinite(r) else None
             records.append(record)
+            shown = dict(record, series=CONSTANT_LABEL) if name == 'constant' else record
             table.append(['—' if v is None else f'{v:.4f}' if isinstance(v, float) else str(v)
-                          for v in record.values()])
+                          for v in shown.values()])
     save(out / 'summary.json', records)
     save_text(out / 'summary.md', ''.join('| ' + ' | '.join(row) + ' |\n' for row in table))
 

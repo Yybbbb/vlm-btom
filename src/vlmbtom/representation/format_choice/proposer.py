@@ -22,22 +22,17 @@ DESCRIPTIONS = {
 }
 INSTRUCTIONS = """
 Design one {form} description. {description} Use up to {limit} entries.{relevance}
-A reader with only the filled description should be able to reconstruct what each agent did,
-the situation in which it acted and what else it could have done. Ground alternatives in the
-display. Preserve order where the stimulus establishes it. Identify each agent's observed
-action with a read entry whose "actor" is its exact object name.
+A reader with only the filled description should be able to reconstruct what each agent did
+and the situation in which it acted. Preserve order where the stimulus establishes it.
+Identify each agent's observed action with a read entry whose "actor" is its exact object name.
 
 Return a JSON object with "objects" and "entries". Each object has a unique "name" and
 "recognition" giving its visible identifying features. Each entry has a unique "name" and
 a one-sentence "definition". Describe only what can be seen or measured. This applies to
 names, recognition cues, definitions and choices. Leave the question for the reader to
-answer. Record what each agent's action physically changed in the scene, where this can be
-seen. State what became possible or impossible, nearer or farther, visible or hidden, or
-available or unavailable, and for which agent or object. Compare with the situation before
-the action and, where the display determines it, with what the other available actions would
-have changed. Every entry is read from the stimulus; do not compute entries from other entries.
-Describe the physical change only. Leave out reasons for acting, wants, intentions, beliefs,
-knowledge, and the words of the answer options.
+answer. Every entry is read from the stimulus; do not compute entries from other entries.
+Leave out reasons for acting, wants, intentions, beliefs, knowledge, and the words of the
+answer options.
 Avoid the scale vocabulary listed below throughout the description.
 
 For one value use "kind" number, boolean, enum, position ([x,y]) or segment (two endpoint
