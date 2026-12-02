@@ -1,14 +1,11 @@
 """Design and validate a single trial-specific format per request."""
-import ast
 import json
 import re
 
-from ..quantity_code.execution import rejection_reason
+from ...vlm.client import TransportFailure, join
 
 ENTRY_LIMIT = 12
 FULL_DESCRIPTION_ENTRY_LIMIT = 30
-# The schema limit and its spelling in the model-facing English text.
-COMPUTED_ENTRY_LIMIT, COMPUTED_LIMIT_WORD = 6, "six"
 PROPOSAL_ATTEMPTS = 3
 PROPOSAL_THINKING_BUDGET = 8000
 PROPOSAL_OUTPUT_TOKENS = 12000
@@ -35,13 +32,12 @@ Return a JSON object with "objects" and "entries". Each object has a unique "nam
 a one-sentence "definition". Describe only what can be seen or measured. This applies to
 names, recognition cues, definitions and choices. Leave the question for the reader to
 answer. Record what each agent's action physically changed in the scene, where this can be
-seen or computed from read values. State what became possible or impossible, nearer or
-farther, visible or hidden, or available or unavailable, and for which agent or object.
-Compare with the situation before the action and, where the display determines it, with
-what the other available actions would have changed. Read a directly visible change.
-Use a computed entry when the change follows from other read values. Describe the physical
-change only. Leave out reasons for acting, wants, intentions, beliefs, knowledge, and the
-words of the answer options.
+seen. State what became possible or impossible, nearer or farther, visible or hidden, or
+available or unavailable, and for which agent or object. Compare with the situation before
+the action and, where the display determines it, with what the other available actions would
+have changed. Every entry is read from the stimulus; do not compute entries from other entries.
+Describe the physical change only. Leave out reasons for acting, wants, intentions, beliefs,
+knowledge, and the words of the answer options.
 Avoid the scale vocabulary listed below throughout the description.
 
 For one value use "kind" number, boolean, enum, position ([x,y]) or segment (two endpoint
@@ -57,22 +53,13 @@ frame specify "coordinates":"cell" for indices below the extent, or "coordinates
 for points up to and including the extent. A spatial entry may override this frame setting.
 Describe the footprint of the frame. Pixel indices are below the extent.
 
-Up to {computed_limit} entries within the limit may compute measurements from observations. Give each
-"kind":"computed", "inputs" listing distinct read-entry names, and "code" defining a short
-Python function compute(v). Its only input is a dictionary of those observations. Positions
-and segments are tuples, and sequences and collections are lists. Use observed inputs
-for stimulus-specific values. Return a finite number, Boolean, string, or a flat list of
-those types. Return None when the inputs do not determine the measurement.
-
 Example of the JSON structure for a printing demonstration:
 {"objects":[{"name":"printer","recognition":"person wearing an apron beside the type case"},
 {"name":"type","recognition":"raised metal letters in the composing stick"}],
 "entries":[{"name":"letters_set","actor":"printer","kind":"collection","item_kind":"enum",
 "choices":["A","B","C"],"definition":"Letters the printer sets in the stick, in printed order."},
 {"name":"available_type","kind":"collection","item_kind":"enum","choices":["A","B","C"],
-"definition":"Letters present in the type case."},
-{"name":"length","kind":"computed","definition":"Number of letters set in the stick.",
-"inputs":["letters_set"],"code":"def compute(v):\\n    return len(v['letters_set'])"}]}
+"definition":"Letters present in the type case."}]}
 Use the supplied stimulus for the design. Return the candidate object directly as JSON.
 """
 CORRECTION = """Revise the candidate for the same stimulus and format. Preserve valid entries.
@@ -165,20 +152,6 @@ def check_named(item, field, names, banned):
     require(not matches, "answer vocabulary: " + ", ".join(matches))
 
 
-def check_computation(entry, read_names):
-    inputs = entry.get("inputs")
-    require(isinstance(inputs, list) and inputs and all(isinstance(i, str) and i in read_names for i in inputs)
-            and len(set(inputs)) == len(inputs), "inputs must be distinct surviving read-entry names")
-    code = entry.get("code")
-    require(isinstance(code, str), "missing function code")
-    reason = rejection_reason(code, "compute")
-    require(reason is None, str(reason))
-    function = next(n for n in ast.parse(code).body if isinstance(n, ast.FunctionDef) and n.name == "compute")
-    require(any(isinstance(n, ast.Return) and n.value is not None
-                and not (isinstance(n.value, ast.Constant) and n.value.value is None)
-                for n in ast.walk(function)), "function has no determinate return")
-
-
 def entry_limit(form):
     return FULL_DESCRIPTION_ENTRY_LIMIT if form == "everything" else ENTRY_LIMIT
 
@@ -214,40 +187,30 @@ def clean_candidate(candidate, form, banned, removed):
             removed.append(dict(section="objects", item=obj, reason=str(error)))
     entries = {}
     names = set()
-    read_names = set()
     limit = entry_limit(form)
-    def computed(item):
-        return isinstance(item, dict) and item.get("kind") == "computed"
-
-    # Reserve space for action entries first, then their possible read dependencies.
-    order = sorted(enumerate(candidate["entries"]), key=lambda pair: (
-        computed(pair[1]), not isinstance(pair[1], dict) or "actor" not in pair[1]))
+    # Reserve space for action entries first.
+    order = sorted(enumerate(candidate["entries"]), key=lambda pair: not isinstance(pair[1], dict) or "actor" not in pair[1])
     for index, entry in order:
         try:
             check_named(entry, "definition", names, banned)
+            require(entry.get("kind") != "computed", "computed entries are not part of a format; read every entry from the stimulus")
             require(len(entries) < limit, f"at most {limit} entries")
-            if computed(entry):
-                require(len(entries) - len(read_names) < COMPUTED_ENTRY_LIMIT, f"at most {COMPUTED_LIMIT_WORD} computed entries")
-                check_computation(entry, read_names)
-            else:
-                if "actor" in entry:
-                    require(isinstance(entry["actor"], str) and entry["actor"] in objects, "actor must name a listed object")
-                kind = entry.get("item_kind") if entry.get("kind") in SEQUENCES else entry.get("kind")
-                require(kind in SCALARS, "invalid item type")
-                if kind == "enum":
-                    choices = entry.get("choices")
-                    require(isinstance(choices, list) and choices and all(isinstance(c, str) and c.strip() for c in choices)
-                            and len(set(choices)) == len(choices), "enum needs distinct nonempty choices")
-                if kind in ("position", "segment"):
-                    require(not frame_fault, frame_fault)
-                    check_coordinates(entry, frame["unit"])
-                read_names.add(entry["name"])
+            if "actor" in entry:
+                require(isinstance(entry["actor"], str) and entry["actor"] in objects, "actor must name a listed object")
+            kind = entry.get("item_kind") if entry.get("kind") in SEQUENCES else entry.get("kind")
+            require(kind in SCALARS, "invalid item type")
+            if kind == "enum":
+                choices = entry.get("choices")
+                require(isinstance(choices, list) and choices and all(isinstance(c, str) and c.strip() for c in choices)
+                        and len(set(choices)) == len(choices), "enum needs distinct nonempty choices")
+            if kind in ("position", "segment"):
+                require(not frame_fault, frame_fault)
+                check_coordinates(entry, frame["unit"])
             entries[index] = entry
             names.add(entry["name"])
         except ValueError as error:
             removed.append(dict(section="entries", index=index, item=entry, reason=str(error)))
-    require(any("actor" in e and not computed(e) for e in entries.values()),
-            "no surviving read entry for an observed action")
+    require(any("actor" in e for e in entries.values()), "no surviving read entry for an observed action")
     result = dict(objects=list(objects.values()), entries=[entries[i] for i in sorted(entries)])
     if frame is not None and not frame_fault:
         result["frame"] = frame
@@ -270,16 +233,19 @@ def question_labels(trial, queries, questions):
     return result
 
 
-def proposal_prompt(form, prefix, questions, banned):
+def proposal_prompt(form, prefix, questions, banned, shown=None):
+    """Build the proposal request: instructions prefix, the trial's labelled pictures and caption (shown), then the task."""
     wording = INSTRUCTIONS.replace("{form}", form).replace("{description}", DESCRIPTIONS[form])
-    wording = wording.replace("{computed_limit}", COMPUTED_LIMIT_WORD)
     wording = wording.replace("{limit}", str(entry_limit(form)))
     wording = wording.replace("{relevance}", "" if form == "everything" else " Select what matters for the question.")
     labels = "\n".join(
         q + ("\nAnswer options: " if isinstance(options, NamedAlternatives) else "\nScale labels: ")
         + json.dumps(options) for q, options in questions
     )
-    return prefix + labels + "\n" + wording + "\nRestricted words (including inflections): " + ", ".join(sorted(banned))
+    text = labels + "\n" + wording + "\nRestricted words (including inflections): " + ", ".join(sorted(banned))
+    if shown is None:
+        return join(prefix, text)
+    return join(prefix, shown.parts, (shown.caption + "\n\n" if shown.caption else "") + text)
 
 
 def schema_fields(candidate):
@@ -299,18 +265,14 @@ def schema_fields(candidate):
     if "frame" in candidate:
         result["frame"] = keep(candidate["frame"], frame_keys, "frame")
     for entry in candidate["entries"]:
-        keys = {"name", "kind", "definition"}
-        if entry["kind"] == "computed":
-            keys.update(("inputs", "code"))
-        else:
-            keys.add("actor")
-            if entry["kind"] in SEQUENCES:
-                keys.add("item_kind")
-            kind = entry.get("item_kind", entry["kind"])
-            if kind == "enum":
-                keys.add("choices")
-            if kind in ("position", "segment"):
-                keys.add("coordinates")
+        keys = {"name", "kind", "definition", "actor"}
+        if entry["kind"] in SEQUENCES:
+            keys.add("item_kind")
+        kind = entry.get("item_kind", entry["kind"])
+        if kind == "enum":
+            keys.add("choices")
+        if kind in ("position", "segment"):
+            keys.add("coordinates")
         clean = keep(entry, keys, "entries", entry["name"])
         if "coordinates" in keys and "coordinates" not in clean and result["frame"]["unit"] == "cell":
             for key in ("frame", "frame_override"):
@@ -330,8 +292,9 @@ def invalid_constant(token):
     raise ValueError(f"invalid JSON numeric literal: {token}")
 
 
-def propose(client, form, prefix, questions, images, banned):
-    prompt = proposal_prompt(form, prefix, questions, banned)
+def propose(client, form, prefix, questions, shown, banned):
+    """Ask for one format, correcting faults of the reply up to PROPOSAL_ATTEMPTS. Return the candidate (or None) and details."""
+    prompt = proposal_prompt(form, prefix, questions, banned, shown)
     attempts = []
     best = None
     requested_repairs = set()
@@ -340,12 +303,17 @@ def propose(client, form, prefix, questions, images, banned):
         raw = None
         candidate = None
         try:
-            raw = client.text(prompt, image=images, enable_thinking=True, thinking_budget=PROPOSAL_THINKING_BUDGET, max_tokens=PROPOSAL_OUTPUT_TOKENS)
+            raw = client.text(prompt, enable_thinking=True, thinking_budget=PROPOSAL_THINKING_BUDGET, max_tokens=PROPOSAL_OUTPUT_TOKENS)
+        except TransportFailure as error:
+            # A transport failure is no fault of the reply, so no correction is requested.
+            attempts.append(dict(reason=f"transport failure: {error}", removed=[]))
+            break
+        try:
             require(isinstance(raw, str) and raw.strip(), "empty proposal reply")
             data = raw.strip().removeprefix("```json\n").removesuffix("\n```")
             candidate = clean_candidate(json.loads(data, parse_constant=invalid_constant), form, banned, removed)
             reason = None
-        except (ValueError, TimeoutError) as error:
+        except ValueError as error:
             reason = str(error)
         attempts.append(dict(reason=reason, removed=removed))
         kinds = {"vocabulary" if r["reason"].startswith("answer vocabulary:") else "structure" for r in removed}
@@ -364,11 +332,12 @@ def propose(client, form, prefix, questions, images, banned):
             faults.append(f"{label}: {loss['reason']}")
         if reason:
             faults.append(reason)
-        prompt = proposal_prompt(form, prefix, questions, banned) + "\n" + CORRECTION + "\n" + "\n".join(faults)
+        correction = "\n" + CORRECTION + "\n" + "\n".join(faults)
         if any("frame" in fault for fault in faults):
-            prompt += "\n" + FRAME_CORRECTION
+            correction += "\n" + FRAME_CORRECTION
         if raw:
-            prompt += "\nPrevious reply:\n" + raw
+            correction += "\nPrevious reply:\n" + raw
+        prompt = join(proposal_prompt(form, prefix, questions, banned, shown), correction)
     selected = best[0] if best else None
     details = dict(attempts=attempts, selected_attempt=selected)
     if best is None:

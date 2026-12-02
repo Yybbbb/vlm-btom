@@ -7,14 +7,14 @@ import json
 import re
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 from vlmbtom.scene_reading.aboody2.grid import boundaries
 from vlmbtom.scene_reading.aboody2.pixel_check import DIRECT_ROUTE_TRIAL_IDS, measure_geometry, shared_template
 from vlmbtom.config import ROOT, SOURCE_ROOT, TASK_ROOT, require_source
 from vlmbtom.evaluation.metrics import corrected_correlation, participant_orders
 from vlmbtom.evaluation.scoring import PARTICIPANT_SPLITS, RESAMPLING_SEED
 from vlmbtom.tasks.aboody import (CELL_PITCH, ENTRANCE, LEFT_INNER_X, RIGHT_INNER_X,
-                                  align_egg_record, labels, load, pirate_picture, split_at)
+                                  align_egg_record, labels, load, pirate_picture)
 
 FIELD_ORIGINS = {"left": (LEFT_INNER_X, -1), "right": (RIGHT_INNER_X, 1)}
 VERTICAL_PITCH = 11.25
@@ -35,7 +35,6 @@ MIN_ARROW_PIXELS = 8
 MIN_ORIENTATION_MARGIN = 2
 MEAN_TOLERANCE = 1e-9
 OSF = SOURCE_ROOT / "aboody_osf"
-DEV = [["7", "11", "38", "59", "52"], ["36_40_1X", "36_20_0X", "24_1_1X", "12_40_1X", "12_20_0X"]]
 
 
 def csv_rows(path):
@@ -72,30 +71,6 @@ def egg_scene(row):
 def egg_offset(side, x, y):
     _, direction = FIELD_ORIGINS[side]
     return direction * CELL_PITCH * x, VERTICAL_PITCH * y
-
-
-def overlay(trial, directory):
-    """Write a development trial image with truth annotations into the directory."""
-    im = Image.open(ROOT / trial["images"][0]).convert("RGB")
-    truth = trial["truth"]
-    if "left" in truth:
-        draw = ImageDraw.Draw(im)
-        for side in FIELD_ORIGINS:
-            field = truth[side]
-            for node, x, y in [field["entrance"], *field["eggs"]]:
-                dx, dy = egg_offset(side, x, y)
-                u, v = FIELD_ORIGINS[side][0] + dx, BASELINE_Y - dy
-                color = "red" if node == field["prize_node"] else "navy"
-                draw.ellipse((u-6, v-6, u+6, v+6), outline=color, width=2)
-                draw.text((u+4, v-12), str(node), fill=color)
-        draw.text((10, 305), "Choice: " + truth["choice"] + "    Red ring: prize", fill="black")
-    else:
-        canvas = Image.new("RGB", (im.width+225, im.height), "white")
-        canvas.paste(im)
-        ImageDraw.Draw(canvas).multiline_text((im.width+8, 15), "\n".join(
-            f"{key}: {value}" for key, value in truth.items() if key != "picture"), fill="black", spacing=8)
-        im = canvas
-    im.save(directory / f"overlay_{trial['id']}.png")
 
 
 def picture_agrees(trial):
@@ -142,9 +117,8 @@ def picture_agrees(trial):
 
 
 def participant_agreement(records):
-    """Print participant agreement statistics computed from development records."""
-    dev = [r for r in records if r["trial"]["split"] == "dev"]
-    ratings = np.array([v for r in dev for v in r["ratings"].values()])
+    """Print participant agreement statistics computed from every record."""
+    ratings = np.array([v for r in records for v in r["ratings"].values()])
     means = ratings.mean(axis=1)
     correlations = []
     for order in participant_orders(ratings.shape[1], PARTICIPANT_SPLITS, RESAMPLING_SEED):
@@ -172,6 +146,28 @@ def pirate_route_template(source, trials):
     return shared_template(patterns)
 
 
+def instruction_screens(source, items):
+    """Return the text of every instruction and comprehension screen, each followed by its pictures in place.
+
+    A picture is marked {{picture N}}, N indexing the returned picture paths. Comprehension questions
+    show their options and the correct answer.
+    """
+    screens, pictures = [], []
+    for item in items:
+        if item["type"] not in ("instruction", "comprehension_quiz"):
+            raise ValueError(f"Unknown instruction item type {item['type']}")
+        blocks = re.findall(r"<p>(.*?)</p>", item["text"], re.S)
+        text = "\n".join(" ".join(html.unescape(re.sub("<[^>]+>", "", b)).split()) for b in blocks)
+        for number, query in enumerate(item.get("queries", []), 1):
+            text += (f"\n{number}. {query['prompt']}\nOptions: {'; '.join(query['option'])}. "
+                     f"Correct answer: {query['option'][query['answer']]}.")
+        for path in item.get("media_url") or []:
+            text += "\n\n{{picture %d}}" % len(pictures)
+            pictures.append(os.path.relpath(source / path, ROOT))
+        screens.append(text)
+    return screens, pictures
+
+
 def build(n):
     """Convert the numbered experiment into a task directory with data and audit files."""
     task = f"aboody{n}"
@@ -188,20 +184,14 @@ def build(n):
         return csv_rows(OSF / "Data" / f"Experiment {n} Data_{name}.csv")
 
     trials = lines("trial")
-    assert [t["id"] for i, t in enumerate(trials, 1) if split_at(i) == "dev"] == ["trial_"+s for s in DEV[n-1]]
     direct_route = pirate_route_template(source, trials) if n == 2 else None
-    items = [i for i in lines("instruction") if i["type"] == "instruction"]
-    paragraphs = []
-    for item in items:
-        blocks = re.findall(r"<p>(.*?)</p>", item["text"], re.S)
-        paragraphs.append("\n".join(" ".join(html.unescape(re.sub("<[^>]+>", "", b)).split()) for b in blocks))
+    paragraphs, pictures = instruction_screens(source, lines("instruction"))
     queries = []
     for q in trials[0]["queries"]:
         bounds = {k: q["slider_config"][k] for k in ("min", "max")}
         low, high = labels(q["prompt"], *bounds.values())
         queries.append(dict(tag=q["tag"], prompt=q["prompt"], **bounds, low_label=low, high_label=high))
-    metadata = dict(task=task, instructions="\n\n".join(paragraphs), queries=queries,
-                    instruction_images=[os.path.relpath(source/p, ROOT) for i in items for p in i.get("media_url", [])])
+    metadata = dict(task=task, instructions="\n\n".join(paragraphs), queries=queries, instruction_images=pictures)
     people = [p for p in rows("Participants") if included(p, n)]
     participants = [p["N" if n == 1 else "SubjectID"] for p in people]
     raw = json.loads(require_source(source/"human_data_ind.json", "CogGym participant responses").read_text())
@@ -253,13 +243,11 @@ def build(n):
             picture_checks[tid] = checks
             print(tid, *(f"{name}={'PASS' if agrees else 'FAIL'}" for name, agrees in checks.items()))
             truth["picture"] = picture
-        trial = dict(id=tid, position=position, split=split_at(position), images=images, truth=truth)
+        trial = dict(id=tid, position=position, images=images, truth=truth)
         record["trial"] = trial
         if n == 1:
             align_egg_record(record, osf_ratings)
         records.append(record)
-        if trial["split"] == "dev":
-            overlay(trial, directory)
     (directory/"data.json").write_text(json.dumps(dict(metadata=metadata, participants=participants,
         records=records), indent=2, allow_nan=False)+"\n")
     audit = {"mean_mismatch_ids": mismatches, "participant_vector_mismatch_ids": sorted(set(order_issues))}
@@ -275,11 +263,11 @@ def build(n):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-pictures", choices=("dev", "all"))
-    split = parser.parse_args().check_pictures
-    if split:
+    parser.add_argument("--check-pictures", action="store_true",
+                        help="Check every converted egg picture against its scene instead of converting")
+    if parser.parse_args().check_pictures:
         passed = True
-        for trial in load("aboody1", split, allow_heldout=split == "all")["trials"]:
+        for trial in load("aboody1")["trials"]:
             agrees = picture_agrees(trial)
             print(trial["id"], "PASS" if agrees else "FAIL")
             passed &= agrees

@@ -2,36 +2,35 @@
 
 ## 模型如何工作 {#flowcharts}
 
-对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。
+对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。[消融](bayesian-inference.zh.md#ablations)默认关闭，用于改变组件 0 组合格式的方式或拟合 γ。
 
 ```mermaid
 flowchart TB
   classDef vlm stroke:#e07b1f,stroke-width:3px
 
-  pics["试次图片"]
-  task["任务指导语、问题及其答案量表"]
+  pics["试次图片：全部帧，按顺序"]
+  task["完整任务指导语文字、<br/>问题及其答案量表"]
 
   subgraph F["五种格式各自进行：positions、grid、scene graph、predicates、everything"]
     direction TB
     c0["0 · 格式：本试次要记录的对象与条目，<br/>依据图片、指导语和问题设计；<br/>不得使用答案量表中的词"]:::vlm
-    c1["1 · 三次读图：读取条目的取值，<br/>只依据图片和格式"]:::vlm
-    c2["2 · 检查：违反所声明类型或坐标系的取值记为未确定；<br/>计算条目由读取的取值算出"]
+    c1["1 · 三次读图：读取条目的取值，<br/>依据指令文字、图片和格式"]:::vlm
+    c2["2 · 检查：违反所声明类型或坐标系的取值记为未确定"]
     c3["3 · 每份有效读图写成文本，权重相等"]
-    c6["6 · 给定一份读图，所观察行为在每个状态下的似然；<br/>只含文本；very unlikely … very likely → 0.05 … 0.95"]:::vlm
-    c7["7 · 每份读图的后验 ∝ 先验 × (似然 ÷ 最大似然)^γ；<br/>后验按权重在各读图间平均"]
+    c6["6 · 给定一份读图，所观察行为在每个状态下的似然，只含文本：<br/>至多 3 个关键步骤上所做动作的选项概率之积，<br/>给定该步之前的读图"]:::vlm
+    c7["7 · 每份读图的后验 ∝ 先验 × 似然；<br/>按权重对各读图的后验取平均"]
     c0 --> c1 --> c2 --> c3 --> c6 --> c7
   end
 
-  c45["4–5 · 心理状态与先验，每个任务一次，只含文本<br/>poles：每个问题的低端与高端，先验各 ½<br/>proposed：2–10 个联合状态，各带先验和每个问题的答案；<br/>或同一组状态取等先验"]:::vlm
-  gam["γ = 1，或在 {1, 2, 4, 8, 16} 中选出<br/>在被预测试次以外的开发试次上拟合最好的 γ"]
-  c8["8 · 可用格式的后验以等量平均；<br/>预测评分 = 该后验下的期望答案；<br/>分布类问题归一化为和为一"]
+  c45["4–5 · 心理状态与先验，每个试次一次，<br/>只含文本（餐车任务另含答题图片），<br/>依据环境：去掉主体动作的第一份读图；<br/>2–10 个联合状态，各带先验和每道题的答案"]:::vlm
+  c8["8 · 对每个 λ，按 exp V(R) 加权各格式的后验，或取 V(R) 最高的格式，<br/>V(R) = log P(a ∣ R) − λ · C(R)；<br/>预测评分 = 该后验下的期望答案；<br/>分布题归一化为和为一"]
   out["该试次的预测评分"]
 
   pics --> c0
   task --> c0
   pics --> c1
   task --> c45 --> c6
-  gam -.-> c7
+  c3 -. "环境" .-> c45
   c7 --> c8 --> out
 ```
 
@@ -39,57 +38,44 @@ flowchart TB
 
 `vlmbtom.commands.run_task`
 
-[表征设计](representation.zh.md)
+[表征格式选择](format-choice.zh.md)
 
-| 阶段 | 格式选择 |
+| 阶段 | 内容 |
 | --- | --- |
-| 提案 | 按试次、按格式独立提案，结构错误最多尝试三次 |
-| 读图与评分 | 用四种精简格式及 everything 分别读图、校验、仅按有效记录文本强迫选择并等权平均 |
-| 单格式对照 | 逐试次按与 `everything` 的一致性及条目成本选出对照格式。另比较各格式的开发集拟合，逐试次留一选择，全样本胜者另做一次思考读图 |
-| 运行 | 可用 `--designs format_choice` 或 `--designs quantity_code` 单独运行一种设计，默认两种都运行 |
+| 仅 VLM | 在带图片的指导语之后，对全部帧和答题图片做强迫选择。未加 `--send-baseline-requests` 时只用已存回复。 |
+| 提案（0） | 每种格式、每个试次一次思考请求，结构修正最多三次。 |
+| 读图（1） | 每种格式、每个试次读三次（种子 0–2），逐份校验。 |
+| 评分一致性（消融） | 仅在 `--ablations rating_agreement` 时：对每份有效读法做强迫选择评分，并保存每个试次选中的格式。 |
 
-| 工具 | 默认输入 |
+`vlmbtom.commands.infer_mental_states`
+
+| 阶段 | 内容 |
 | --- | --- |
-| `forced_choice` | 图片基线默认仅读缓存。场景文本及各候选文本按运行的缓存设置评分。 |
+| 关键步骤与环境 | 为每份读法询问关键步骤；用每个试次第一份关键步骤有效的读法构建环境。 |
+| 状态与似然（4–6） | 每个试次一次状态提案；每个状态 × 关键步骤 × 读法一道选项题。 |
+| 预测（7–8） | 每份读法在 γ = 1 下做贝叶斯更新，在格式内混合读法，对每个 λ 按 V(R) 加权或选取格式；另给出每种单一格式的行。 |
+| 评估 | 按题和每个主范围将预测与被试均值比较，并给出覆盖率和 Wu 结果分层。 |
 
-任务运行器保存直接评分。量函数设计逐试次计算每题各可用提案评分的平均值。
-
-两次运行使用同一模型。准备好读图输入后，先生成格式选择、评分和读法，再运行推断。用任务标识替换 `<task>`。
+两次运行使用同一模型。用任务标识替换 `<task>`。
 
 ```sh
-uv run --no-sync python -m vlmbtom.commands.run_task <task> --scenes reader --designs format_choice --send-baseline-requests
+uv run --no-sync python -m vlmbtom.commands.run_task <task> --send-baseline-requests
 uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 ```
 
-| 已保存读法的处理阶段 | 输入与输出 |
-| --- | --- |
-| 预测 | 先在每个格式内混合读法后验，再给每个可用格式等权。单格式对照采用已保存的直接评分选择。等先验对照复用提案状态及似然。 |
-| 直接评分对照 | 混合已保存的直接评分，或对每份文本思考后给出数值。两者使用相同的读法和格式权重。 |
-| 拟合与评测 | 各贝叶斯行报告 γ = 1 与拟合 γ。开发集逐试次留一，留出集按全部开发试次拟合。逐题及合并比较模型与被试均值，报告覆盖率；Wu 另按红球是否成功分组。 |
-| 检查中间结果 | `states.json` 保存状态、先验及各状态的量表答案；`likelihoods.json` 保存按格式、试次、状态组和读法排列的判断。`direct_thinking.json` 的 readings 按格式和 ids 对齐，每份读法保存 [答案, 错误]。`coverage.json` 列出各试次缺失的格式及汇总次数。 |
-| 复核选择 | `choices.json` 将试次 ID 映射到保存的格式选择；`sharpness.json` 为各贝叶斯行按试次顺序保存拟合 γ。 |
-
-推断读取 `representation/choices/format_choice.json`，结果写入 `outputs/models/<model>/<task>/mental_states/`。`--ratings-file` 仅覆盖基线评分。 用 `--candidates` 和 `--proposed-candidates` 限定格式。两个程序都把 `--trials` 子集单独写入 `subsets/<所选试次的哈希值>/`。推断可用 `--output-dir` 指定输出根目录。
+推断读取 `run_task` 运行的 `ratings.json` 和 `representation/`，结果写入 `outputs/models/<model>/<task>/mental_states/`。`--ratings-file` 仅覆盖基线评分。用 `--candidates` 限定格式。两个程序都把 `--trials` 子集单独写入 `subsets/<所选试次的哈希值>/`。推断可用 `--output-dir` 指定输出根目录。
 
 ## VLM 输入 {#inputs}
 
-| 输入 | VLM 收到的内容 |
+| 输入 | 发送给 VLM 的内容 |
 | --- | --- |
-| `frames` | 图注与等距抽帧：Wu 最多 12 张，`baker1` 最多 8 张，其余 1 张。 |
-| `scene_text` | 选中场景的文字描述。 |
-| `<design>/<candidate>` | 该候选在本试次的文字表征。 |
-| `frames+quantity_code` | 可选。刺激图片，随后附上入选的候选文本。 |
-
-## 场景来源
-
-| `--scenes` | 场景 | 写入目录 |
-| --- | --- | --- |
-| `reader`（默认） | Wu 直接读帧，其余任务读取任务读图器保存的场景。 | `outputs/models/<model>/<task>/` |
-| `truth` | 试次真值；海盗任务使用图片坐标。 | `outputs/models/<model>/<task>/truth_scenes/` |
+| `frames` | 说明文字及该试次按顺序排列的全部帧：Wu 9–22 帧，`baker1` 2–33 帧，其余任务一帧。`baker1` 在最后附上被试作答时看到的图片，并加以说明。格式提案和读图使用相同的图片。 |
+| 指导语 | 每个请求都带全部指导语页面。回答被试问题的请求（仅 VLM、评分一致性消融）在原位附图，标为 Instruction picture N，动图按全部帧发送；模型组件的请求在每张图处写“[picture not shown]”。 |
+| 读法文本 | 仅评分一致性消融：一份读法的文字，有答题图片时放在其后。首行说明刺激，其后为各物体及其识别线索、格式有坐标系时的坐标系，以及各条目的取值或“undetermined”及其定义，条目有 `actor` 或自带坐标约定时一并列出。 |
 
 | 模块 | 入口 | 输入 → 输出 |
 | --- | --- | --- |
-| `results.py` | `load_representations(task, source, *, format_candidates)` | 按试次返回有效格式读法、直接评分及被淘汰的尝试。 |
-| `results.py` | `save` | 先写完整 JSON 再替换旧文件，防止只写一半；正负无穷存为字符串。 |
+| `results.py` | `load_representations(folder, *, format_candidates)` | 从运行目录按试次标识读取有效格式文本、记录与格式，以及被舍弃的尝试。 |
+| `results.py` | `save` | 先写完整 JSON 文件再替换旧文件，有符号无穷大以字符串保存。 |
 
-[命令与输出文件内容](../experiments.zh.md)
+[命令与输出文件](../experiments.zh.md)

@@ -1,21 +1,19 @@
-"""Sample picture readings, check their structure, and rate each valid text."""
+"""Sample picture readings and check their structure; for the rating-agreement choice, rate each valid text."""
 from collections import Counter
 import json
 import math
 from statistics import mean
 
 from ...readouts import forced_choice
-from ...vlm.client import DEFAULT_TEMPERATURE, SAMPLING_TEMPERATURE, ordered_map
-from . import reading
+from ...readouts.inputs import with_question
+from ...vlm.client import TransportFailure, join, ordered_map
 from .proposer import SEQUENCES, require
 
 
 READINGS_PER_FORM = 3
-THINKING_READINGS_PER_FORM = 1
 MIN_READING_TOKENS = 3000
 READING_BASE_TOKENS = 512
 TOKENS_PER_SLOT = 16
-READING_THINKING_BUDGET = 2000
 READING_ATTEMPTS = 2
 
 
@@ -48,7 +46,7 @@ def observed(value):
 def validate(record, candidate, count, diagnostics):
     """Keep well-typed siblings and the actual shape, marking individual bad items unknown."""
     require(isinstance(record, dict), "expected a JSON object of read values")
-    entries = [e for e in candidate["entries"] if e["kind"] != "computed"]
+    entries = candidate["entries"]
     expected = {e["name"] for e in entries}
     for key in sorted(record.keys() - expected):
         diagnostics.append(dict(kind="extra_key", entry=key))
@@ -103,22 +101,6 @@ def validate(record, candidate, count, diagnostics):
     return result
 
 
-def compute(record, candidate, diagnostics):
-    kinds = {e["name"]: e.get("item_kind", e["kind"]) for e in candidate["entries"]}
-    for entry in candidate["entries"]:
-        if entry["kind"] != "computed":
-            continue
-        inputs = {key: (kinds[key], record[key]) for key in entry["inputs"]}
-        missing = [key for key, (_, value) in inputs.items() if value is None]
-        if missing:
-            value, reason = None, "undetermined input: " + ", ".join(missing)
-        else:
-            value, reason = reading.evaluate(entry["code"], inputs)
-        if reason:
-            diagnostics.append(dict(kind="undetermined_computation", entry=entry["name"], reason=reason))
-        record[entry["name"]] = value
-
-
 def render(record, candidate, stimulus):
     lines = [f"These entries describe one {stimulus}:"]
     for obj in candidate.get("objects", []):
@@ -126,21 +108,22 @@ def render(record, candidate, stimulus):
     if "frame" in candidate:
         lines.append("Coordinate frame: " + json.dumps(candidate["frame"], ensure_ascii=False))
     for e in candidate["entries"]:
-        computed = e["kind"] == "computed"
         value = record[e["name"]]
         display = "undetermined" if value is None else json.dumps(value, ensure_ascii=False)
         source = f" [action of {e['actor']}]" if "actor" in e else ""
         if "coordinates" in e:
             source += f" [coordinates: {e['coordinates']}]"
-        if computed:
-            source = " [computed from the reading]"
         lines.append(f"{e['name']} = {display} ({e['definition']}){source}")
     return "\n".join(lines)
 
 
-def reading_request(candidate, count):
-    entries = [e for e in candidate["entries"] if e["kind"] != "computed"]
-    description = {**candidate, "entries": entries}
+def reading_request(candidate, count, caption=None, question_picture=False):
+    """Build the reading request text for count displayed frames, after the caption that names the pictures.
+
+    With question_picture, the picture participants saw next to the questions is shown too and is not counted.
+    """
+    entries = candidate["entries"]
+    description = candidate
     template = {}
     slots = 0
     for entry in entries:
@@ -153,7 +136,9 @@ def reading_request(candidate, count):
         size = count if declared == "per_picture" else 1
         template[entry["name"]] = [hint] * size if declared in SEQUENCES else hint
         slots += size
-    prompt = (f"Read the supplied stimulus ({count} displayed picture(s)) into this description.\n"
+    opening = caption + "\n\n" if caption else ""
+    shown = f" The question picture is not one of the {count} displayed pictures." if question_picture else ""
+    prompt = (opening + f"Read the supplied stimulus ({count} displayed picture(s)) into this description.{shown}\n"
               + json.dumps(description) + "\nReturn the template keys with observed values. "
               "Use one item per displayed picture for per_picture. For collection return the observed "
               "items in the defined order, or [] for an empty collection. Apply the declared frame and "
@@ -162,24 +147,33 @@ def reading_request(candidate, count):
     return prompt, slots
 
 
-def series(client, candidates, pictures, trials, prefix, questions, stimulus, k, thinking=False):
+def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rating=None):
+    """Read k samples per trial (seeds 0 to k - 1). stimuli holds each trial's labelled pictures (inputs.Stimulus).
+
+    A reading request carries reading_prefix (the instruction text), the trial's pictures and the format.
+    rating, for the rating-agreement format choice only, is (prefix, questions): each valid reading's text
+    is then rated on the participant questions after prefix (the instructions with their pictures), with
+    the question picture where there is one.
+
+    A transport failure leaves the sample without a reading; it is not shown to the model as a fault.
+    Return the rows (trial id and its readings) and the issues by trial.
+    """
     def sample(job):
         index, seed = job
         candidate = candidates[index]
-        _, images = pictures[index]
-        prompt, slots = reading_request(candidate, len(images))
+        shown = stimuli[index]
+        count = shown.frame_count
+        text, slots = reading_request(candidate, count, shown.caption, bool(shown.question_parts))
+        prompt = join(reading_prefix, shown.parts, text)
         diagnostics = []
         faults = []
-        params = dict(max_tokens=max(MIN_READING_TOKENS, READING_BASE_TOKENS + slots * TOKENS_PER_SLOT) + (READING_THINKING_BUDGET if thinking else 0))
-        if thinking:
-            params.update(enable_thinking=True, thinking_budget=READING_THINKING_BUDGET)
+        params = dict(max_tokens=max(MIN_READING_TOKENS, READING_BASE_TOKENS + slots * TOKENS_PER_SLOT))
         best = None
         selected_attempt = None
         for attempt in range(1, READING_ATTEMPTS + 1):
             notes = []
             try:
-                record = validate(client.json(prompt, image=images, seed=seed, temperature=DEFAULT_TEMPERATURE if thinking else SAMPLING_TEMPERATURE,
-                                              **params), candidate, len(images), notes)
+                record = validate(client.json(prompt, seed=seed, **params), candidate, count, notes)
                 has_observation = any(map(observed, record.values()))
                 if has_observation:
                     best, selected_attempt = record, attempt
@@ -193,33 +187,52 @@ def series(client, candidates, pictures, trials, prefix, questions, stimulus, k,
                     fault = None
             except ValueError as error:
                 fault = str(error)
+            except TransportFailure as error:
+                # A transport failure is no fault of a reply, so no correction is requested.
+                faults.append(f"transport failure: {error}")
+                break
             diagnostics.extend(dict(n, attempt=attempt) for n in notes)
             if not fault:
                 break
             faults.append(fault)
-            prompt += "\nRevise the reading using the supplied stimulus and template. Return the complete JSON object. Fault: " + fault
+            prompt = join(prompt, "\nRevise the reading using the supplied stimulus and template. Return the complete JSON object. Fault: " + fault)
         if best is None:
             return dict(seed=seed, faults=faults, record=None, diagnostics=diagnostics)
-        record = best
-        compute(record, candidate, diagnostics)
-        text = render(record, candidate, stimulus)
-        issues = []
-        rating = forced_choice.rate(client, prefix, text, None, questions, issues)
-        return dict(seed=seed, faults=faults, selected_attempt=selected_attempt, record=record, text=text, rating=rating, issues=issues, diagnostics=diagnostics)
+        text = render(best, candidate, stimulus)
+        result = dict(seed=seed, faults=faults, selected_attempt=selected_attempt, record=best, text=text,
+                      diagnostics=diagnostics)
+        if rating is not None:
+            prefix, questions = rating
+            issues = []
+            result.update(rating=forced_choice.rate(client, prefix, *with_question(shown, text), questions, issues),
+                          issues=issues)
+        return result
 
     jobs = [(i, seed) for i, candidate in enumerate(candidates) if candidate for seed in range(k)]
     samples = dict(zip(jobs, ordered_map(client, sample, jobs), strict=True))
-    rows, ratings, failures = [], [], []
+    rows, failures = [], []
     for i, trial in enumerate(trials):
         readings = [samples[i, seed] for seed in range(k)] if candidates[i] else []
         rows.append(dict(id=trial["id"], readings=readings))
-        valid = [s["rating"] for s in readings if s["record"] is not None]
         issues = [issue for s in readings for issue in s.get("issues", [])]
         issues.extend(dict(kind="dropped_reading", seed=s["seed"], reason=s["faults"]) for s in readings if s["record"] is None)
-        ratings.append({tag: mean(row[tag] for row in valid) for tag in valid[0]} if valid else
-                       forced_choice.rate(client, prefix, None, None, questions, issues))
         failures.extend(dict(issue, trial=trial["id"]) for issue in issues)
-    return rows, ratings, failures
+    return rows, failures
+
+
+def mean_rating(row):
+    """Average each tag over the rated valid readings of one trial row that answered it.
+
+    Return None when the row has no valid reading; a tag no reading answered stays missing (None).
+    """
+    ratings = [s["rating"] for s in row["readings"] if s["record"] is not None]
+    if not ratings:
+        return None
+    result = {}
+    for tag in ratings[0]:
+        values = [rating[tag] for rating in ratings if rating[tag] is not None]
+        result[tag] = mean(values) if values else None
+    return result
 
 
 def quality(candidates, rows):
@@ -249,8 +262,6 @@ def coverage(proposals, rows, candidates):
     unavailable = Counter()
     ignored_fields = Counter()
     values = Counter()
-    results = Counter()
-    computation_faults = Counter()
     for info, row, candidate in zip(proposals, rows, candidates, strict=True):
         ignored_fields.update(r["key"] for r in info.get("ignored_fields", []))
         chosen = info["selected_attempt"]
@@ -266,13 +277,5 @@ def coverage(proposals, rows, candidates):
             for note in sample["diagnostics"]:
                 if note["kind"] == "undetermined_value" and note["attempt"] == sample["selected_attempt"]:
                     values[note["reason"]] += 1
-                if note["kind"] == "undetermined_computation":
-                    computation_faults[note["reason"]] += 1
-            for entry in candidate["entries"]:
-                if entry["kind"] == "computed":
-                    value = record[entry["name"]]
-                    label = {bool: "boolean", int: "number", float: "number", str: "string", list: "list",
-                             type(None): "undetermined"}[type(value)]
-                    results[label] += 1
     return dict(usable_schemas=sum(c is not None for c in candidates), unavailable=unavailable, removed=removed,
-                ignored_fields=ignored_fields, undetermined_values=values, computed_results=results, computation_faults=computation_faults)
+                ignored_fields=ignored_fields, undetermined_values=values)

@@ -1,9 +1,8 @@
-"""Access the converted Aboody experiments, defaulting to development trials."""
+"""Access the converted Aboody experiments."""
 import json
 import re
 from ..config import TASK_ROOT
 
-DEVELOPMENT_STRIDE = 4
 LEFT_INNER_X = 303
 RIGHT_INNER_X = 448
 CELL_PITCH = 11.2
@@ -11,11 +10,6 @@ FIELD_WIDTH = 25
 FIELD_HEIGHT = 19
 ENTRANCE_NODE = 1
 ENTRANCE = (ENTRANCE_NODE, 0, 0)
-
-
-def split_at(position):
-    """Map a one-based Aboody trial position to its development or held-out split."""
-    return "dev" if position % DEVELOPMENT_STRIDE == 1 else "heldout"
 
 
 def labels(prompt, minimum, maximum):
@@ -28,26 +22,22 @@ def labels(prompt, minimum, maximum):
     return extract(minimum), extract(maximum)
 
 
-def _read(task, split, allow_heldout):
-    if task not in ("aboody1", "aboody2") or split not in ("dev", "heldout", "all"):
-        raise ValueError("Unknown task or split")
-    if split != "dev" and not allow_heldout:
-        raise ValueError("Held-out access requires allow_heldout=True")
-    data = json.loads((TASK_ROOT / task / "data.json").read_text())
-    records = [r for r in data["records"] if split in ("all", r["trial"]["split"])]
-    return data, records
+def _read(task):
+    if task not in ("aboody1", "aboody2"):
+        raise ValueError(f"Unknown task {task}")
+    return json.loads((TASK_ROOT / task / "data.json").read_text())
 
 
-def load(task, split="dev", allow_heldout=False):
-    """Return task metadata and trial records for the permitted split."""
-    data, records = _read(task, split, allow_heldout)
-    return dict(data["metadata"], trials=[r["trial"] for r in records])
+def load(task):
+    """Return task metadata and every trial record."""
+    data = _read(task)
+    return dict(data["metadata"], trials=[r["trial"] for r in data["records"]])
 
 
-def human(task, split="dev", allow_heldout=False):
-    """Return participant IDs and question ratings for the permitted split."""
-    data, records = _read(task, split, allow_heldout)
-    return dict(participants=data["participants"], ratings={r["trial"]["id"]: r["ratings"] for r in records})
+def human(task):
+    """Return participant IDs and question ratings for every trial."""
+    data = _read(task)
+    return dict(participants=data["participants"], ratings={r["trial"]["id"]: r["ratings"] for r in data["records"]})
 
 
 def align_egg_record(record, osf_ratings):

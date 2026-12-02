@@ -1,41 +1,62 @@
-"""Infer mental states from the format readings and choices of a full reader run."""
+"""Infer mental states with the proposal's model (components 4-8) from the format readings of a run_task run."""
 import argparse
 import json
 from collections import Counter
+from math import isfinite
 from pathlib import Path
 from statistics import mean
 
 import numpy as np
 
-from vlmbtom.heldout import log_scoring, split_options
-from vlmbtom.commands.run_task import TASKS
+from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
-from vlmbtom.evaluation.scoring import paired_statistics, participant_targets, reference_rows, score
-from vlmbtom.readouts import bayesian, direct_thinking, forced_choice
-from vlmbtom.representation.choice import development_fit
+from vlmbtom.evaluation.scoring import paired_statistics, participant_targets, reference_rows, score, scope_tags
+from vlmbtom.readouts import bayesian, forced_choice, key_steps
+from vlmbtom.readouts.inputs import stimulus, with_question
 from vlmbtom.representation.format_choice.proposer import CANDIDATES
-from vlmbtom.inference import mix_answers, rating_scale
-from vlmbtom.results import choice_file, load_representations, run_folder, save, save_text, trial_folder
-from vlmbtom.vlm.client import MissingCachedRequest, VLMClient, ordered_map
+from vlmbtom.representation.format_choice.situation import environment
+from vlmbtom.inference import rating_scale, value_scores
+from vlmbtom.results import load_representations, rating_agreement_file, run_folder, save, save_text, trial_folder
+from vlmbtom.vlm.client import TransportFailure, VLMClient, ordered_map
 
+# The model's likelihood sharpness. The fitted_gamma ablation gives each trial the gamma in GAMMAS that fits the other trials best.
 REFERENCE_GAMMA = 1
 GAMMAS = (REFERENCE_GAMMA, 2, 4, 8, 16)
 CANDIDATE_ORDER = ("everything", "predicates", "scene_graph", "positions", "grid")
-LIKELIHOOD_NAME = "joint_thinking"
+# Components 4-6 as proposed: states and priors per trial, likelihood from key-step log-probabilities.
+PER_TRIAL = "per_trial"
+PER_TRIAL_ROW = f"bayesian_{PER_TRIAL}_key_steps"
+# Cost weights of the value score V(R) = log P(a | R) - lambda * C(R), all reported.
+COST_WEIGHTS = (0, 0.01, 0.03, 0.1, 0.3, 1)
+VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
+                         for kind in ("value_weighted", "best_by_value"))
+# Ablations, off by default: alternatives to component 0's value score (with the row each adds), and fitted gamma.
+FORMAT_CHOICE_ABLATIONS = {"equal_mixing": "all_formats_mixed", "rating_agreement": "chosen_by_rating_agreement"}
+ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, "fitted_gamma")
 
 
-def weighted_readings(record, key):
-    texts = record.get('readings', {}).get(key, [])
-    weights = record.get('weights', {}).get(key)
-    if weights is None:
-        weights = [1 / len(texts) for _ in texts]
-    if any(not np.isfinite(w) or w < 0 for w in weights):
-        raise ValueError(f"Invalid saved reading weight for {key}")
-    return [(text, None, weight) for text, weight in zip(texts, weights, strict=True)]
+def reading_weights(record, key):
+    """Return the equal weight of each valid reading of one format in a trial's saved record."""
+    count = len(record.get('readings', {}).get(key, []))
+    return [1 / count for _ in range(count)]
+
+
+def question_fits(row, observed, questions):
+    """Return one fit per question of row, over the tags where both row and observed have values."""
+    scores = []
+    for _, _, tags, scale in questions:
+        span = scale[1] - scale[0] if scale else 1
+        errors = [abs(row[tag] - observed[tag]) / span for tag in tags
+                  if row[tag] is not None and isfinite(observed[tag])]
+        if errors:
+            scores.append(1 - mean(errors))
+    return scores
 
 
 def fit_other_trials(predictions, observed, questions):
-    fits = {g: [development_fit(row, truth, questions) if row else []
+    """For each trial, return the gamma of predictions (gamma -> rows) whose rows fit the other trials' observed
+    means best, by the mean of question_fits; None when no other trial has a prediction."""
+    fits = {g: [question_fits(row, truth, questions) if row else []
                 for row, truth in zip(rows, observed, strict=True)] for g, rows in predictions.items()}
     selected = []
     for i in range(len(observed)):
@@ -50,180 +71,225 @@ def format_coverage(ids, values):
                 counts=dict(Counter(name for absent in missing.values() for name in absent)))
 
 
-def prediction_grids(models, states, winners, equal_priors, label, ids, coverage, convert):
-    """Apply one gamma to every reading on a trial before selecting or mixing formats."""
-    selections = [*models, 'chosen_by_value', 'all_formats_mixed']
+def per_trial_models(client, data, module, headers, stimuli, queries, names, weights, representations, failures):
+    """Components 4-6 as proposed for every trial and format.
+
+    headers carry the instruction text without its pictures: these requests are parts of the model.
+    Only the state request also shows the question picture, with the questions. weights holds, per format
+    and trial, the weight of each valid reading.
+
+    Ask for the key steps of every reading, describe each trial's environment from its first reading
+    with valid key steps (everything first), propose states and priors from that environment, then
+    score every reading's key steps. Return per-trial state records and, per format, one model per
+    trial (None when the trial has no states or the format no readings). Reasons are recorded.
+    """
+    agent, moves, noun = module.AGENT, module.MOVES, module.STIMULUS
+    ids = [trial['id'] for trial in data['trials']]
+    pictures = [len(trial['images']) for trial in data['trials']]
+    jobs = [(name, i, j) for name in names for i in range(len(ids)) for j in range(len(weights[name][i]))]
+
+    def ask(job):
+        name, i, j = job
+        key = f'format_choice/{name}'
+        record = representations[ids[i]]
+        return key_steps.request_steps(client, headers[i], record['readings'][key][j], record['formats'][key],
+                                       agent, moves, pictures[i])
+
+    replies = dict(zip(jobs, ordered_map(client, ask, jobs), strict=True))
+    trials = []
+    for i, t in enumerate(ids):
+        source = next(((name, j) for name in CANDIDATE_ORDER if name in names
+                       for j in range(len(weights[name][i])) if replies[name, i, j][1] is None), None)
+        if source is None:
+            failures.append(dict(kind='no_environment', trial=t, method=PER_TRIAL,
+                                 reason='no reading with valid key steps'))
+            trials.append(dict(id=t, environment=None, states=None))
+            continue
+        name, j = source
+        key = f'format_choice/{name}'
+        (_, revealing), _ = replies[name, i, j]
+        text = environment(representations[t]['records'][key][j], representations[t]['formats'][key], noun, agent,
+                           revealing, pictures[i])
+        trials.append(dict(id=t, environment=text, source=dict(format=name, reading=j), revealing=revealing, states=None))
+
+    def propose(i):
+        if trials[i]['environment'] is None:
+            return None, None
+        try:
+            text, shown = with_question(stimuli[i], trials[i]['environment'])
+            return bayesian.prepare_in_situation(client, headers[i], queries, text, shown), None
+        except (bayesian.InvalidStates, TransportFailure) as error:
+            return None, str(error)
+
+    for trial, (states, error) in zip(trials, ordered_map(client, propose, range(len(ids))), strict=True):
+        trial['states'] = states
+        if error:
+            failures.append(dict(kind='invalid_states', trial=trial['id'], method=PER_TRIAL, reason=error))
+
+    def infer(job):
+        name, i = job
+        key = f'format_choice/{name}'
+        readings = []
+        for j, weight in enumerate(weights[name][i]):
+            reply, error = replies[name, i, j]
+            steps, revealing = reply if error is None else (None, None)
+            readings.append(dict(weight=weight, error=error, steps=steps, revealing=revealing,
+                                 record=representations[ids[i]]['records'][key][j],
+                                 candidate=representations[ids[i]]['formats'][key]))
+        issues = []
+        group, = trials[i]['states']
+        return key_steps.rate(client, headers[i], readings, group, agent, noun, pictures[i], issues), issues
+
+    jobs = [(name, i) for name in names for i in range(len(ids)) if trials[i]['states'] and weights[name][i]]
+    models = {name: [None] * len(ids) for name in names}
+    for (name, i), (model, issues) in zip(jobs, ordered_map(client, infer, jobs), strict=True):
+        models[name][i] = model
+        failures.extend(dict(issue, trial=ids[i], candidate=name, method=PER_TRIAL) for issue in issues)
+    return trials, models
+
+
+def value_choices(models, costs):
+    """Score each available format of one trial by V(R) for every cost weight.
+
+    models maps format names to the trial's model (or None); costs maps them to entry counts.
+    Return P(a | R), C(R), and per weight V(R), the renormalized exp(V(R)) and the best format
+    (ties go to fewer entries, then the name).
+    """
+    available = [name for name, model in models.items() if model is not None and model[0]['posterior'] is not None]
+    result = dict(formats={name: dict(marginal_likelihood=models[name][0]['marginal_likelihood'], cost=costs[name])
+                           for name in available}, cost_weights={})
+    if not available:
+        return result
+    for weight in COST_WEIGHTS:
+        values, mass = value_scores([models[n][0]['marginal_likelihood'] for n in available],
+                                    [costs[n] for n in available], weight)
+        value = dict(zip(available, values.tolist(), strict=True))
+        result['cost_weights'][f'{weight:g}'] = dict(
+            values=value, weights=dict(zip(available, mass.tolist(), strict=True)),
+            best=min(available, key=lambda n: (-value[n], costs[n], n)))
+    return result
+
+
+def per_trial_grids(models, states, values, ids, coverage, convert, ablations=(), rating_choices=None,
+                    gammas=(REFERENCE_GAMMA,)):
+    """Predict every row at each of gammas: single formats, the value-score rows and the rows of the named ablations.
+
+    The value weights use P(a | R) at gamma = 1 for every gamma. The equal_mixing ablation mixes the available
+    formats with equal mass (all_formats_mixed); rating_agreement takes the format rating_choices names for each
+    trial (chosen_by_rating_agreement). A trial without such a posterior has no prediction.
+    """
+    selections = [*models, *VALUE_SELECTIONS, *(FORMAT_CHOICE_ABLATIONS[name] for name in ablations
+                                                 if name in FORMAT_CHOICE_ABLATIONS)]
     grids = {name: {} for name in selections}
-    for gamma in GAMMAS:
-        by_form = {name: [bayesian.format_posteriors(m, states, gamma, equal_priors) for m in rows]
-                   for name, rows in models.items()}
+    for gamma in gammas:
+        by_form = {name: [bayesian.format_posteriors(model, states[i], gamma) if model else None
+                          for i, model in enumerate(rows)] for name, rows in models.items()}
         if gamma == REFERENCE_GAMMA:
-            coverage[label] = format_coverage(ids, by_form)
+            coverage[PER_TRIAL_ROW] = format_coverage(ids, by_form)
         for selection in selections:
             rows = []
-            for i, winner in enumerate(winners):
+            for i in range(len(ids)):
+                weights = None
                 if selection == 'all_formats_mixed':
-                    included = by_form.keys()
+                    included = [n for n in by_form if by_form[n][i] is not None]
+                elif selection == 'chosen_by_rating_agreement':
+                    chosen = rating_choices[i]
+                    included = [chosen] if chosen in by_form and by_form[chosen][i] is not None else []
+                elif selection in models:
+                    included = [selection] if by_form[selection][i] is not None else []
                 else:
-                    included = [winner if selection == 'chosen_by_value' else selection]
-                posteriors = [by_form[n][i] for n in included if n in by_form and by_form[n][i] is not None]
-                answers = bayesian.posterior_answers(posteriors, states)
-                rows.append(convert(f'{selection}/{label}', i, answers, gamma))
+                    kind, weight = selection.split('_lambda_')
+                    choice = values[i]['cost_weights'].get(weight)
+                    if choice is None:
+                        included = []
+                    elif kind == 'best_by_value':
+                        included = [choice['best']]
+                    else:
+                        included = list(choice['weights'])
+                        weights = [choice['weights'][n] for n in included]
+                answers = bayesian.posterior_answers([by_form[n][i] for n in included], states[i], weights)
+                rows.append(convert(f'{selection}/{PER_TRIAL_ROW}', i, answers, gamma))
             grids[selection][gamma] = rows
     return grids
 
 
-def development_inputs(task, model):
-    folder = run_folder(task, "reader", model) / "mental_states"
-    return {p: json.loads((folder / f'{p}.json').read_text())
-            for p in ('references', 'choices', 'ratings', 'states', 'likelihoods')
-            if (folder / f'{p}.json').is_file()}
-
-
-def development_gammas(saved, names, method, base, equal, label, questions, queries):
-    """Reconstruct each development prediction grid in its saved trial order."""
-    selections = [*names, 'chosen_by_value', 'all_formats_mixed']
-    missing = [f'{key}.json' for key in ('ratings', 'references', 'likelihoods', 'states') if key not in saved]
-    if missing:
-        return {}, dict.fromkeys(selections, 'Missing development ' + ', '.join(missing))
-    ids = saved['ratings']['ids']
-    if method not in saved['states']:
-        return {}, dict.fromkeys(selections, 'Development trials or state hypotheses are incomplete.')
-    refs = saved['references']
-    targets = {t: dict(zip(refs['tags'], [np.nan if v is None else v for v in row], strict=True))
-               for t, row in zip(refs['ids'], refs['human'], strict=True)}
-    observed = [targets.get(t, dict.fromkeys(refs['tags'], np.nan)) for t in ids]
-    models = {n: saved['likelihoods'][f'format_choice/{n}/{base}'] for n in names
-              if len(saved['likelihoods'].get(f'format_choice/{n}/{base}', [])) == len(ids)}
-    choices = saved.get('choices', {})
-    winners = [choices.get(str(t)) for t in ids]
-    grids = prediction_grids(models, saved['states'][method], winners, equal, label, ids, {},
-                             lambda _, i, answers, gamma: rating_scale(answers, questions, queries))
-    fitted, reasons = {}, {}
-    for selection in selections:
-        required = (names if selection == 'all_formats_mixed' else
-                    set(winners).intersection(names) if selection == 'chosen_by_value' else [selection])
-        if selection == 'chosen_by_value' and any(str(t) not in choices for t in ids):
-            reasons[selection] = 'Missing development choices.json or trial choice.'
-        elif any(n not in models for n in required):
-            reasons[selection] = 'Missing development likelihoods for the selected formats.'
-        else:
-            fits = {}
-            for gamma, rows in grids[selection].items():
-                values = [v for row, target in zip(rows, observed, strict=True) if row
-                          for v in development_fit(row, target, questions)]
-                if values:
-                    fits[gamma] = mean(values)
-            if fits:
-                fitted[selection] = max(fits, key=fits.get)
-            else:
-                reasons[selection] = 'No finite development fit.'
-    return fitted, reasons
-
-
-def direct_inputs(folder, task, ids, ratings_file=None):
-    """Load the per-trial format choices and the corresponding frame baseline."""
-    path = choice_file(folder, 'format_choice')
+def baseline_ratings(folder, task, ids, ratings_file=None):
+    """Return the VLM-alone row (frames/forced_choice) for ids from run_task's ratings.json in folder, or ratings_file."""
+    path = ROOT / ratings_file if ratings_file else folder / 'ratings.json'
     if not path.is_file():
-        raise FileNotFoundError(f"Missing {path}. Run run_task {task} with format_choice.")
-    saved = json.loads(path.read_text())
-    choice = saved['decisions']['format_choice']['by_value']
-    choice_by_id = {item['id']: item['chosen'] for item in choice}
-    winners = [choice_by_id[t] for t in ids]
-    if ratings_file is None:
-        ratings_file = folder / saved['ratings_file']
-    if not (ROOT / ratings_file).is_file():
-        raise FileNotFoundError(f"Missing {ratings_file}. Run run_task {task} with frame ratings.")
-    existing = json.loads((ROOT / ratings_file).read_text())
+        raise FileNotFoundError(f"Missing {path}. Run run_task {task} with frame ratings.")
+    existing = json.loads(path.read_text())
     if 'frames/forced_choice' not in existing['ratings']:
-        raise ValueError(f"Missing frames/forced_choice in {ratings_file}. Run run_task {task} with the frame baseline.")
+        raise ValueError(f"Missing frames/forced_choice in {path}. Run run_task {task} with the frame baseline.")
     index = {trial: i for i, trial in enumerate(existing['ids'])}
-    ratings = {'frames/forced_choice': [existing['ratings']['frames/forced_choice'][index[t]] for t in ids]}
-    return winners, ratings
+    return {'frames/forced_choice': [existing['ratings']['frames/forced_choice'][index[t]] for t in ids]}
 
 
-def run(task, candidates, methods, client, proposed_candidates=None, *,
-        trial_ids=None, output_dir=None, ratings_file=None, heldout=False):
-    split = split_options(task, heldout)
-    if heldout and any(v is not None for v in (trial_ids, output_dir, ratings_file)):
-        raise ValueError("Held-out inference requires the full split and its standard paths")
+def rating_agreement_choices(folder, task, ids):
+    """Return the format run_task's rating-agreement rule chose for each of ids (None where it chose none)."""
+    path = rating_agreement_file(folder)
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing {path}. Run run_task {task} with --ablations rating_agreement.")
+    chosen = {row['id']: row['chosen'] for row in json.loads(path.read_text())}
+    missing = [t for t in ids if t not in chosen]
+    if missing:
+        raise ValueError(f"{path} has no choice for trials {missing}")
+    return [chosen[t] for t in ids]
+
+
+def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_file=None, ablations=()):
+    """Infer mental states with the proposal's model on every trial of task (or trial_ids) from the readings of the
+    given formats.
+
+    ablations names the ablations to add (ABLATIONS): the rows of an alternative to component 0's value score
+    (rating_agreement reads the per-trial choices run_task saved), or with fitted_gamma, for every row, gamma
+    fitted leave-one-trial-out over GAMMAS. With trial_ids, read the readings that run_task wrote for the same
+    trial selection.
+    """
+    unknown = set(ablations) - set(ABLATIONS)
+    if unknown:
+        raise ValueError(f"Unknown ablations {sorted(unknown)}")
     config = TASKS[task]
-    data = config.loader.load(task, **split)
+    if not hasattr(config.representation, "MOVES"):
+        raise ValueError(f"{task} defines no agent moves for the key-step likelihood")
+    data = config.loader.load(task)
     if trial_ids is not None:
         requested = set(map(str, trial_ids))
         trials = [trial for trial in data["trials"] if str(trial["id"]) in requested]
         missing = requested - {str(trial["id"]) for trial in trials}
         if missing or not trials:
-            raise ValueError(f"Unknown development trial IDs: {sorted(missing)}")
+            raise ValueError(f"Unknown trial IDs: {sorted(missing)}")
         data = dict(data, trials=trials)
     queries = data['queries']
-    prefix = forced_choice.header(data['instructions'], config.introduction)
+    # These requests are parts of the model: the instruction text without its pictures.
+    prefix = instruction_header(data, config.introduction, with_pictures=False)
     questions = list(forced_choice.choices(queries, data.get('groups', [])))
     ids = [trial['id'] for trial in data['trials']]
-    folder = run_folder(task, 'reader', client.model_id, heldout=heldout)
+    folder = run_folder(task, client.model_id)
+    source = trial_folder(folder, trial_ids)
     out = trial_folder(ROOT / output_dir if output_dir else folder / 'mental_states', trial_ids)
-    scopes = {m: (proposed_candidates if m == 'proposed' and proposed_candidates else candidates) for m in methods}
-    requested = {name for names in scopes.values() for name in names}
+    names = sorted(candidates, key=CANDIDATE_ORDER.index)
     try:
-        representations = load_representations(task, 'reader', model=client.model_id, format_candidates=sorted(requested), heldout=heldout)
+        representations = load_representations(source, format_candidates=names)
     except FileNotFoundError as error:
-        raise FileNotFoundError(f"Run run_task to write missing saved readings for {client.model_id} under {folder}: {error.filename}") from None
-    winners, ratings = direct_inputs(folder, task, ids, ratings_file)
+        raise FileNotFoundError(f"Run run_task to write missing saved readings for {client.model_id} under {source}: {error.filename}") from None
+    ratings = baseline_ratings(source, task, ids, ratings_file)
+    rating_choices = rating_agreement_choices(source, task, ids) if 'rating_agreement' in ablations else None
     tags = [q['tag'] for q in queries]
-    human = config.loader.human(task, **split)
+    human = config.loader.human(task)
     _, means = participant_targets(data, human)
-    if not heldout:
-        observed = [dict(zip(tags, row, strict=True)) for row in means]
-    failures, coverage, sharpness, likelihoods, hypotheses = [], {}, {}, {}, {}
-    omitted = {}
-    state_client = VLMClient(client.settings, cache_only=True) if heldout else client
-    for method in methods:
-        try:
-            hypotheses[method] = bayesian.prepare(state_client, prefix, queries, method)
-        except MissingCachedRequest:
-            if not heldout:
-                raise
-            omitted[f'bayesian_{method} (all rows)'] = 'Missing cached development state proposal.'
-        except bayesian.InvalidStates as error:
-            failures.append(dict(kind='invalid_states', method=method, reason=str(error)))
-
-    headers = [forced_choice.header(t.get('instructions') or data['instructions'], config.introduction)
+    observed = [dict(zip(tags, row, strict=True)) for row in means]
+    failures, coverage, sharpness, likelihoods = [], {}, {}, {}
+    headers = [forced_choice.header(t['instructions'], config.introduction) if t.get('instructions') else prefix
                for t in data['trials']]
-    scales = [direct_thinking.question_scales(queries, t.get('displayed_query')) for t in data['trials']]
-    names = sorted(requested, key=CANDIDATE_ORDER.index)
-    scenes = {}
-    direct = {}
-    thinking = {}
-    replies = {}
+    stimuli = [stimulus(t, config.representation) for t in data['trials']]
+    weights = {}
     for name in names:
         key = f'format_choice/{name}'
-        scenes[name] = [weighted_readings(representations.get(t, {}), key) for t in ids]
-        direct[name] = []
-        for t, readings in zip(ids, scenes[name], strict=True):
-            record = representations.get(t, {})
-            for dropped in record.get('dropped', {}).get(key, []):
+        weights[name] = [reading_weights(representations.get(t, {}), key) for t in ids]
+        for t in ids:
+            for dropped in representations.get(t, {}).get('dropped', {}).get(key, []):
                 failures.append(dict(kind='dropped_reading', trial=t, candidate=name, **dropped))
-            saved = record.get('direct_ratings', {}).get(key, [])
-            for j, rating in enumerate(saved):
-                if rating is None:
-                    failures.append(dict(kind='missing_direct_rating', trial=t, candidate=name, reading_index=j))
-            direct[name].append(mix_answers(saved, [w for _, _, w in readings]))
-
-        def answer(i):
-            def answer_reading(scene):
-                text, _, _ = scene
-                return direct_thinking.rate(client, headers[i], text, scales[i])
-
-            return ordered_map(client, answer_reading, scenes[name][i])
-
-        replies[name] = ordered_map(client, answer, range(len(ids)))
-        thinking[name] = []
-        for i, results in enumerate(replies[name]):
-            for j, (_, error) in enumerate(results):
-                if error:
-                    failures.append(dict(kind='unassessable_reading', trial=ids[i], candidate=name,
-                                         method='direct_thinking', reading_index=j, reason=error))
-            thinking[name].append(mix_answers([row for row, _ in results], [w for _, _, w in scenes[name][i]]))
 
     def convert(row, i, answers, gamma=None):
         result = rating_scale(answers, questions, queries)
@@ -231,76 +297,53 @@ def run(task, candidates, methods, client, proposed_candidates=None, *,
             failures.append(dict(kind='zero_distribution_mass', trial=ids[i], method=row, gamma=gamma))
         return result
 
-    for label, estimates in [('forced_choice', direct), ('direct_thinking', thinking)]:
-        coverage[label] = format_coverage(ids, estimates)
-        mixed = []
-        for i in range(len(ids)):
-            row = mix_answers([values[i] for values in estimates.values()], [1] * len(estimates))
-            mixed.append(convert(label, i, row) if label == 'direct_thinking' else row)
-        ratings[f'format_choice/all_formats_mixed/{label}'] = mixed
-    for name in names:
-        ratings[f'format_choice/{name}/forced_choice'] = direct[name]
-    ratings['format_choice/chosen_by_value/forced_choice'] = [
-        direct[name][i] if name in direct else None for i, name in enumerate(winners)]
+    trials, models = per_trial_models(client, data, config.representation, headers, stimuli, queries, names,
+                                      weights, representations, failures)
+    states = [trial['states'] for trial in trials]
+    for name, rows in models.items():
+        likelihoods[f'format_choice/{name}/{PER_TRIAL_ROW}'] = rows
+    costs = [{name: len(representations[t]['formats'][f'format_choice/{name}']['entries'])
+              for name in models if f'format_choice/{name}' in representations.get(t, {}).get('formats', {})}
+             for t in ids]
+    values = [dict(id=t, **value_choices({name: rows[i] for name, rows in models.items()}, costs[i]))
+              for i, t in enumerate(ids)]
+    if rating_choices is not None:
+        for t, chosen in zip(ids, rating_choices, strict=True):
+            if chosen is None:
+                failures.append(dict(kind='no_rating_agreement_choice', trial=t,
+                                     reason='no format had a valid rated reading'))
+            elif chosen not in models:
+                failures.append(dict(kind='rating_agreement_choice_not_inferred', trial=t, candidate=chosen,
+                                     reason='the chosen format is not among --candidates'))
+    fitted = 'fitted_gamma' in ablations
+    grids = per_trial_grids(models, states, values, ids, coverage, convert, ablations, rating_choices,
+                            GAMMAS if fitted else (REFERENCE_GAMMA,))
+    for selection, predictions in grids.items():
+        key = f'format_choice/{selection}/{PER_TRIAL_ROW}'
+        ratings[key] = predictions[REFERENCE_GAMMA]
+        if fitted:
+            selected = fit_other_trials(predictions, observed, questions)
+            sharpness[key] = selected
+            ratings[key + '_fitted_sharpness'] = [predictions[g][i] if g else None for i, g in enumerate(selected)]
 
-    if heldout:
-        saved = development_inputs(task, client.model_id)
-    for method in methods:
-        if heldout and method not in hypotheses:
-            omitted.setdefault(f'bayesian_{method} (all rows)', 'Invalid development state proposal.')
-            continue
-        states = hypotheses.get(method)
-        base = f'bayesian_{method}_{LIKELIHOOD_NAME}'
-        models = {}
-        for name in scopes[method]:
-            def infer(i):
-                issues = []
-                readings = scenes[name][i]
-                if not states or not any(w > 0 for _, _, w in readings):
-                    return None, issues
-                return bayesian.rate(client, headers[i], states, issues, readings=readings), issues
-
-            results = ordered_map(client, infer, range(len(ids)))
-            models[name] = [model for model, _ in results]
-            likelihoods[f'format_choice/{name}/{base}'] = models[name]
-            for t, (_, issues) in zip(ids, results, strict=True):
-                failures.extend(dict(issue, trial=t, candidate=name, method=method, likelihood_method=LIKELIHOOD_NAME)
-                                for issue in issues)
-        for equal in ([False, True] if method == 'proposed' else [False]):
-            label = base + ('_equal_priors' if equal else '')
-            grids = prediction_grids(models, states, winners, equal, label, ids, coverage, convert)
-            if heldout:
-                fitted, reasons = development_gammas(saved, scopes[method], method, base,
-                                                      equal, label, questions, queries)
-            for selection, predictions in grids.items():
-                key = f'format_choice/{selection}/{label}'
-                ratings[key] = predictions[REFERENCE_GAMMA]
-                if heldout and selection not in fitted:
-                    omitted[key + '_fitted_sharpness'] = reasons[selection]
-                    continue
-                selected = [fitted[selection]] * len(ids) if heldout else fit_other_trials(predictions, observed, questions)
-                sharpness[key] = selected
-                ratings[key + '_fitted_sharpness'] = [
-                    predictions[g][i] if g else None for i, g in enumerate(selected)]
-
-    for key, value in [('states', hypotheses), ('likelihoods', likelihoods), ('choices', dict(zip(ids, winners))),
-                       ('direct_thinking', dict(ids=ids, readings=replies)), ('coverage', coverage),
-                       ('sharpness', sharpness), ('ratings', dict(ids=ids, ratings=ratings))]:
+    outputs = [('states', trials), ('likelihoods', likelihoods), ('value', values), ('coverage', coverage),
+               ('ratings', dict(ids=ids, ratings=ratings))]
+    if fitted:
+        outputs.append(('sharpness', sharpness))
+    for key, value in outputs:
         save(out / f'{key}.json', value)
     aligned = {k: [row or dict.fromkeys(tags) for row in rows] for k, rows in ratings.items()}
     scores = score(out, data, human, aligned, failures, [])
-    write_summary(out, data, means, aligned, scores, heldout, omitted)
+    write_summary(out, data, means, aligned, scores)
     save(out / 'diagnostics.json', failures)
-    if heldout:
-        log_scoring(client.model_id, task, "infer_mental_states", ids)
 
 
-def write_summary(out, data, means, ratings, scores, heldout=False, omitted=None):
+def write_summary(out, data, means, ratings, scores):
     """Count coverage on all trials, then compute Wu outcome strata offline."""
     tags = [q['tag'] for q in data['queries']]
     trials = data['trials']
     distributions = [g for g in data.get('groups', []) if g['kind'] == 'distribution']
-    refs = reference_rows(dict(data, groups=distributions), [t['id'] for t in trials], [])
+    refs = reference_rows(dict(data, groups=distributions), [t['id'] for t in trials])
     series = dict(ratings)
     series.update({name: [dict(zip(tags, row, strict=True)) for row in rows] for name, rows in refs.items()})
     strata = {}
@@ -311,14 +354,14 @@ def write_summary(out, data, means, ratings, scores, heldout=False, omitted=None
     table = [fields, ['---'] * len(fields)]
     records = []
     for scope, summary in scores.items():
-        cols = list(range(len(tags))) if scope == 'pooled' else [tags.index(scope)]
+        cols = [tags.index(tag) for tag in scope_tags(data, scope)]
         target = means[:, cols]
         for name, rows in series.items():
             values = np.array([[row.get(tags[j]) for j in cols] for row in rows], dtype=float)
             available = np.isfinite(values)
             valid = available & np.isfinite(target)
             metrics = summary['metrics'].get(name, {})
-            record = dict(scope=scope, series=name, n=len(trials) if heldout else int(valid.sum()), r=metrics.get('r', [None])[0],
+            record = dict(scope=scope, series=name, n=int(valid.sum()), r=metrics.get('r', [None])[0],
                           mae=metrics.get('mae', [None])[0], missing=int((~available.any(axis=1)).sum()))
             for label, mask in strata.items():
                 keep = valid & mask[:, None]
@@ -328,33 +371,27 @@ def write_summary(out, data, means, ratings, scores, heldout=False, omitted=None
             table.append(['—' if v is None else f'{v:.4f}' if isinstance(v, float) else str(v)
                           for v in record.values()])
     save(out / 'summary.json', records)
-    save_text(out / 'summary.md', ''.join('| ' + ' | '.join(row) + ' |\n' for row in table)
-              + ''.join(f'\nOmitted {key} — {why}\n' for key, why in (omitted or {}).items()))
+    save_text(out / 'summary.md', ''.join('| ' + ' | '.join(row) + ' |\n' for row in table))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('task', choices=TASKS)
     parser.add_argument('--cache-only', action='store_true')
-    parser.add_argument('--methods', nargs='+', choices=('poles', 'proposed'), default=['poles', 'proposed'])
     parser.add_argument('--candidates', nargs='+', choices=CANDIDATES, default=CANDIDATES)
-    parser.add_argument('--proposed-candidates', nargs='+', choices=CANDIDATES)
-    parser.add_argument('--trials', nargs='+', help='Restrict to named development trial IDs')
+    parser.add_argument('--ablations', nargs='+', choices=ABLATIONS, default=(),
+                        help='Add the rows of these ablations (off by default)')
+    parser.add_argument('--trials', nargs='+', help='Restrict to named trial IDs, reading the run_task subset for them')
     parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--ratings-file', type=Path, help='Frame baseline ratings from the matching direct-rating run')
-    parser.add_argument("--heldout", action="store_true", help="Score only the held-out split")
+    parser.add_argument('--ratings-file', type=Path, help='Frame baseline ratings (default: the run_task ratings.json)')
     args = parser.parse_args()
-    try:
-        split_options(args.task, args.heldout)
-    except ValueError as error:
-        parser.error(str(error))
-    if args.heldout and any(v is not None for v in (args.trials, args.output_dir, args.ratings_file)):
-        parser.error("Held-out inference requires the full split and its standard paths")
+    if not hasattr(TASKS[args.task].representation, "MOVES"):
+        parser.error(f"{args.task} defines no agent moves for the key-step likelihood")
     client = VLMClient(cache_only=args.cache_only)
-    print(client.settings.banner(trial_folder(ROOT / args.output_dir if args.output_dir else run_folder(args.task, "reader", client.model_id, heldout=args.heldout) / "mental_states", args.trials)) + (" split=heldout" if args.heldout else ""), flush=True)
-    run(args.task, args.candidates, args.methods, client, args.proposed_candidates,
-        trial_ids=args.trials, output_dir=args.output_dir,
-        ratings_file=args.ratings_file, heldout=args.heldout)
+    folder = ROOT / args.output_dir if args.output_dir else run_folder(args.task, client.model_id) / "mental_states"
+    print(client.settings.banner(trial_folder(folder, args.trials)), flush=True)
+    run(args.task, args.candidates, client, trial_ids=args.trials, output_dir=args.output_dir,
+        ratings_file=args.ratings_file, ablations=args.ablations)
     print(client.stats, flush=True)
 
 

@@ -2,36 +2,35 @@
 
 ## How the model works {#flowcharts}
 
-For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed.
+For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, change how component 0 combines the formats or fit γ.
 
 ```mermaid
 flowchart TB
   classDef vlm stroke:#e07b1f,stroke-width:3px
 
-  pics["Trial pictures"]
-  task["Task instructions and questions with their answer scales"]
+  pics["Trial pictures: every frame, in order"]
+  task["Full task instructions as text,<br/>questions with their answer scales"]
 
   subgraph F["For each of five formats: positions, grid, scene graph, predicates, everything"]
     direction TB
     c0["0 · Format: objects and entries to record for this trial,<br/>designed from the pictures, instructions and questions;<br/>no words from the answer scales"]:::vlm
-    c1["1 · Three readings: values of the read entries,<br/>from the pictures and the format only"]:::vlm
-    c2["2 · Checks: values that break the declared types or frame become undetermined;<br/>computed entries are calculated from the read values"]
+    c1["1 · Three readings: values of the read entries,<br/>from the instruction text, the pictures and the format"]:::vlm
+    c2["2 · Checks: values that break the declared types or frame become undetermined"]
     c3["3 · Each surviving reading written as text, all with equal weight"]
-    c6["6 · Likelihood of the observed behaviour under each state, given one reading;<br/>text only; very unlikely … very likely → 0.05 … 0.95"]:::vlm
-    c7["7 · Posterior per reading ∝ prior × (likelihood ÷ largest likelihood)^γ;<br/>posteriors averaged over the readings by weight"]
+    c6["6 · Likelihood of the observed behaviour under each state, given one reading, text only:<br/>product over ≤ 3 key steps of the option probability of the move made,<br/>given the reading before that step"]:::vlm
+    c7["7 · Posterior per reading ∝ prior × likelihood;<br/>posteriors averaged over the readings by weight"]
     c0 --> c1 --> c2 --> c3 --> c6 --> c7
   end
 
-  c45["4–5 · Mental states and priors, once per task, text only<br/>poles: low and high end of each question, prior ½ each<br/>proposed: 2–10 joint states, each with a prior and an answer per question;<br/>or the same states with equal priors"]:::vlm
-  gam["γ = 1, or the γ in {1, 2, 4, 8, 16} that best fits<br/>the development trials other than the predicted one"]
-  c8["8 · Posteriors of the available formats averaged with equal mass;<br/>predicted rating = expected answer under that posterior;<br/>distribution questions normalized to sum to one"]
+  c45["4–5 · Mental states and priors, once per trial,<br/>text only (food trucks: also the question picture),<br/>from the environment: the first reading without the agent's action;<br/>2–10 joint states, each with a prior and an answer per question"]:::vlm
+  c8["8 · For each λ, the formats' posteriors weighted by exp V(R), or the format with the best V(R),<br/>V(R) = log P(a ∣ R) − λ · C(R);<br/>predicted rating = expected answer under that posterior;<br/>distribution questions normalized to sum to one"]
   out["Predicted ratings for the trial"]
 
   pics --> c0
   task --> c0
   pics --> c1
   task --> c45 --> c6
-  gam -.-> c7
+  c3 -. "environment" .-> c45
   c7 --> c8 --> out
 ```
 
@@ -39,57 +38,44 @@ flowchart TB
 
 `vlmbtom.commands.run_task`
 
-[Representation designs](representation.md)
+[Choosing the representation](format-choice.md)
 
-| Stage | Representation choice |
+| Stage | What happens |
 | --- | --- |
-| Generate | One request per format and stimulus, with structural correction up to three attempts |
-| Read and rate | Sample each trial’s four selective schemas and everything, validate each record, rate each valid text by forced choice, average within trial and form |
-| Single-format comparison | Choose one format per trial for the comparison by agreement with `everything` and entry cost. Also compare form families by development fit. Repeat selection leaving each trial out. Read the full-fit winner again with thinking |
-| Run | `--designs format_choice` or `--designs quantity_code` restricts the comparison. Default includes both |
+| VLM alone | Forced choice on every frame and the question picture, after the instructions with their pictures. Answered from stored replies unless `--send-baseline-requests`. |
+| Propose (0) | One thinking request per format and trial, with structural correction up to three attempts. |
+| Read (1) | Three readings per format and trial (seeds 0–2), each validated. |
+| Rating agreement (ablation) | Only with `--ablations rating_agreement`: rate every valid reading by forced choice and save each trial's chosen format. |
 
-| Tool | Default inputs |
+`vlmbtom.commands.infer_mental_states`
+
+| Stage | What happens |
 | --- | --- |
-| `forced_choice` | Cache-only frames baseline, scene text and every candidate text. |
+| Key steps and environment | Ask each reading for its key steps; build each trial's environment from its first reading with valid key steps. |
+| States and likelihood (4–6) | One state proposal per trial; one option question per state × key step × reading. |
+| Predict (7–8) | Bayes per reading at γ = 1, readings mixed within a format, formats weighted or picked by V(R) for each λ; one row per single format as well. |
+| Evaluate | Compare predictions with participant means per question and per headline scope, with coverage and Wu outcome strata. |
 
-The task runner saves direct ratings. For quantity code, average the usable proposal ratings within each trial and question.
-
-Use the same model for both runs. After preparing the reader inputs, generate the format choices, ratings and readings, then run inference. Replace `<task>` with the task ID.
+Use the same model for both runs. Replace `<task>` with the task ID.
 
 ```sh
-uv run --no-sync python -m vlmbtom.commands.run_task <task> --scenes reader --designs format_choice --send-baseline-requests
+uv run --no-sync python -m vlmbtom.commands.run_task <task> --send-baseline-requests
 uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 ```
 
-| Saved-reading stage | Inputs and outputs |
-| --- | --- |
-| Predict | Mix reading posteriors within each format and give every available format equal mass. The picked comparison uses the saved direct-answer choice. The equal-priors comparison reuses proposed states and likelihoods. |
-| Direct comparisons | Mix saved direct ratings or request numeric answers with thinking on each text. Both use the same reading and format weights. |
-| Fit and evaluate | Report γ = 1 and fitted γ for Bayesian rows. Development uses leave-one-trial-out fits; held-out uses all development trials. Compare predictions with participant means per question and pooled, with coverage and Wu outcome strata. |
-| Inspect judgments | `states.json` stores state text, priors and scale answers. `likelihoods.json` keeps judgments by format, trial, state group and reading. In `direct_thinking.json`, readings are indexed by format, trial position in ids, then reading position, with [answers, error] for each. `coverage.json` lists unavailable formats by trial and their counts. |
-| Check choices | `choices.json` maps trial IDs to saved format choices. `sharpness.json` gives each Bayesian row’s fitted γ in trial order. |
-
-Inference reads `representation/choices/format_choice.json` and writes to `outputs/models/<model>/<task>/mental_states/`. `--ratings-file` overrides only the baseline ratings. Use `--candidates` and `--proposed-candidates` to limit formats. Both runners isolate `--trials` results under `subsets/<selection hash>/`. Inference uses `--output-dir` as its destination root when supplied.
+Inference reads `ratings.json` and `representation/` of the `run_task` run and writes to `outputs/models/<model>/<task>/mental_states/`. `--ratings-file` overrides only the baseline ratings. Use `--candidates` to limit formats. Both runners isolate `--trials` results under `subsets/<selection hash>/`. Inference uses `--output-dir` as its destination root when supplied.
 
 ## VLM inputs {#inputs}
 
 | Input | What reaches the VLM |
 | --- | --- |
-| `frames` | Caption and evenly spaced pictures: up to 12 for Wu, eight for `baker1`, one otherwise. |
-| `scene_text` | Text description of the selected scene. |
-| `<design>/<candidate>` | Candidate text for this trial. |
-| `frames+quantity_code` | Optional. Stimulus pictures followed by the chosen candidate’s text. |
-
-## Scene sources
-
-| `--scenes` | Scenes | Writes to |
-| --- | --- | --- |
-| `reader` (default) | Wu reads frames inline. Other tasks load the task reader’s saved readings. | `outputs/models/<model>/<task>/` |
-| `truth` | Authored trial scene, using picture coordinates for the pirate task. | `outputs/models/<model>/<task>/truth_scenes/` |
+| `frames` | Caption and every frame of the trial, in order: 9–22 for Wu, 2–33 for `baker1`, one otherwise. `baker1` adds the picture participants saw next to the questions, last, and says so. Format proposals and readings receive the same pictures. |
+| Instructions | Every request carries all instruction screens. Requests that answer the participant questions (VLM alone, the rating-agreement ablation) have their pictures in place, each labelled Instruction picture N, an animated GIF as all its frames; parts of the model have “[picture not shown]” at each picture. |
+| Reading text | Rating-agreement ablation only: one reading's text, after the question picture where there is one: a line naming the stimulus, each object with its recognition cue, the coordinate frame if the format has one, and each entry's value or “undetermined” with its definition, its `actor` and its own coordinate convention where given. |
 
 | Module | Entry points | Inputs → outputs |
 | --- | --- | --- |
-| `results.py` | `load_representations(task, source, *, format_candidates)` | Load surviving format texts, direct ratings and dropped attempts by trial ID. |
+| `results.py` | `load_representations(folder, *, format_candidates)` | Load surviving format texts, their records and formats, and dropped attempts by trial ID from a run folder. |
 | `results.py` | `save` | Write a complete JSON file before replacing the old one. Store signed infinities as strings. |
 
 [Commands and output file contents](../experiments.md)

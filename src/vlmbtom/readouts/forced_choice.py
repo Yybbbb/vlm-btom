@@ -1,16 +1,38 @@
 """Score participant questions from option probabilities."""
 
 
-from ..vlm.client import ordered_map
-from ..scene_reading.sampling import OPTION_ROTATIONS
+import re
+
+from ..vlm.client import OPTION_ROTATIONS, Picture, TransportFailure, join, ordered_map
 
 # Shared participant-instructions prefix from the readout protocol.
 DEFAULT_INTRO = "Participants in a psychology experiment read these instructions:"
 
 
-def header(instructions, introduction=DEFAULT_INTRO):
-    """Return introduction and quoted instructions as the shared prompt prefix."""
-    return f'{introduction}\n\n"""\n{instructions}\n"""\n\n'
+PICTURE_NOT_SHOWN = "[picture not shown]"
+
+
+def header(instructions, introduction=DEFAULT_INTRO, pictures=None):
+    """Return introduction and quoted instructions as the shared prompt prefix, a list of text and pictures.
+
+    instructions marks where its pictures go with {{picture N}}. With pictures, picture N appears once,
+    in place, and an unknown, repeated or unused picture raises ValueError. Without pictures, each mark
+    becomes PICTURE_NOT_SHOWN, which gives the instruction text alone.
+    """
+    pieces = re.split(r"\{\{picture (\d+)\}\}", instructions)
+    if pictures is not None:
+        used = [int(index) for index in pieces[1::2]]
+        if sorted(used) != list(range(len(pictures))):
+            raise ValueError(f"instruction pictures {used} do not match the {len(pictures)} listed")
+    prompt = [f'{introduction}\n\n"""\n']
+    for i, text in enumerate(pieces):
+        if i % 2 == 0:
+            prompt.append(text)
+        elif pictures is None:
+            prompt.append(PICTURE_NOT_SHOWN)
+        else:
+            prompt.append(Picture(pictures[int(text)], f"Instruction picture {int(text) + 1}"))
+    return join(prompt, '\n"""\n\n')
 
 
 def choices(queries, groups):
@@ -34,29 +56,30 @@ def choices(queries, groups):
         yield group["question"], [group["options"][tag] for tag in tags], tags, None
 
 
-def rate(client, prefix, block, images, questions, failures):
-    """Score questions using client, prefix, input block and images. Return tag scores and log failures."""
+def rate(client, prefix, block, pictures, questions, failures):
+    """Score questions using client, prefix, input text block and its labelled pictures (or None).
+
+    Return tag scores. A missing input, a transport failure or an option letter missing from the
+    top log probabilities leaves the question's tags missing (None) and records why in failures.
+    """
     def score(item):
-        """Return tag scores and issues for one question item. Client errors propagate."""
+        """Return tag scores and issues for one question item. Other client errors propagate."""
         question, options, tags, scale = item
-        issues = []
-        result = {}
         if block is None:
-            midpoint = sum(scale) / 2 if scale else 1 / len(tags)
-            result.update(dict.fromkeys(tags, midpoint))
-            issues.append(dict(kind="missing_input", tags=tags, reason="unavailable input", value=midpoint))
-            return result, issues
-        scores = client.score_options(prefix + block + "\n\n" + question, options, image=images, rotations=OPTION_ROTATIONS)
+            return dict.fromkeys(tags), [dict(kind="missing_input", tags=tags, reason="unavailable input")]
+        try:
+            scores = client.score_options(join(prefix, pictures or [], block + "\n\n" + question), options,
+                                          rotations=OPTION_ROTATIONS)
+        except TransportFailure as error:
+            return dict.fromkeys(tags), [dict(kind="transport_failure", tags=tags, reason=str(error))]
         if not scores.covered:
-            issues.append(dict(kind="uncovered_options", tags=tags, mass=scores.mass,
-                                 missing_options=scores.missing_options,
-                                 reason="one or more option letters missing from top log probabilities"))
+            return dict.fromkeys(tags), [dict(kind="uncovered_options", tags=tags, mass=scores.mass,
+                                              missing_options=scores.missing_options,
+                                              reason="option letters missing from the top log probabilities; answer missing")]
         if scale:
             minimum, maximum = scale
-            result[tags[0]] = minimum + (maximum - minimum) * scores.probs[0]
-        else:
-            result.update(zip(tags, scores.probs, strict=True))
-        return result, issues
+            return {tags[0]: minimum + (maximum - minimum) * scores.probs[0]}, []
+        return dict(zip(tags, scores.probs, strict=True)), []
 
     result = {}
     for values, issues in ordered_map(client, score, questions):

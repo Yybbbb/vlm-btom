@@ -1,5 +1,6 @@
 """Cached access to VLM chat completions."""
 import base64
+from io import BytesIO
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
@@ -11,8 +12,12 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from functools import lru_cache
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
+
+from PIL import Image, ImageSequence
 
 from .cache import ResponseCache, request_key
 from ..config import ROOT, Settings, load_settings
@@ -23,17 +28,24 @@ LETTER_ONLY = "Reply with only the letter of your answer and nothing else."
 
 # Allow three retries with one, two and four seconds of backoff.
 RATE_LIMIT_RETRIES = 3
+# A timed-out or service-aborted request is sent again unchanged this many times in all.
+TRANSPORT_ATTEMPTS = 3
+# The service's HTTP 400 detail when it aborts generating a JSON reply.
+JSON_GENERATION_REJECTION = "Model output became abnormal while generating a JSON response"
+TRANSPORT_FAILURE_PREFIX = "transport-failure/"
 # Convert the configured image token minimum into a pixel bound.
 PIXELS_PER_TOKEN = 32**2
 TOP_LOGPROBS = 5
-SAMPLING_TEMPERATURE = 0.7
-DEFAULT_TEMPERATURE = 0
+# The owner's sampling settings (2026-12-01), sent with every request under these field names; no call changes them.
+SAMPLING_PARAMETERS = dict(temperature=0.7, top_p=0.8, top_k=20, min_p=0, presence_penalty=1.5, repetition_penalty=1.0)
 DEFAULT_SEED = 0
 DEFAULT_THINKING = False
 JSON_OUTPUT_TOKENS = 1024
 MIN_OPTIONS = 2
 MAX_OPTIONS = 20
 OPTION_OUTPUT_TOKENS = 1
+# Option questions are asked in this many cyclic orders of their options, averaged, to reduce order bias.
+OPTION_ROTATIONS = 2
 # Send an explicit upper bound when the requested minimum exceeds this value.
 EXPLICIT_MAX_PIXELS_THRESHOLD = 2621440
 
@@ -75,13 +87,70 @@ def image_part(path: str | Path) -> dict:
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
 
 
-def _content(prompt: str, image) -> list[dict]:
-    """Message content: the image(s) first, then the text.
+class Picture(NamedTuple):
+    """A picture placed in a prompt after its label. An animated GIF is sent as all its frames."""
 
-    `image` is None, one path, or a list of paths. A list is sent as labelled
-    frames ("Frame 0:", "Frame 1:", ...). Images come before the text so that
-    calls sharing the same images share a prefix the server can reuse.
+    path: str | Path
+    label: str
+
+
+def _frame_part(frame) -> dict:
+    stream = BytesIO()
+    frame.convert("RGB").save(stream, format="PNG")
+    return {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(stream.getvalue()).decode()}}
+
+
+def picture_parts(picture: Picture) -> list[dict]:
+    """Return the label and image of picture; an animated GIF gives every frame in order, each labelled."""
+    return list(_encoded_picture(picture))
+
+
+@lru_cache(maxsize=None)
+def _encoded_picture(picture: Picture) -> tuple:
+    # The same instruction pictures go with many requests; encode each once. Callers copy before changing parts.
+    return tuple(_picture_parts(picture))
+
+
+def _picture_parts(picture: Picture) -> list[dict]:
+    path = ROOT / picture.path
+    if path.suffix.lower() != ".gif":
+        return [text_part(picture.label + ":"), image_part(picture.path)]
+    with Image.open(path) as image:
+        count = getattr(image, "n_frames", 1)
+        if count == 1:
+            return [text_part(picture.label + ":"), image_part(picture.path)]
+        parts = []
+        for index, frame in enumerate(ImageSequence.Iterator(image)):
+            parts += [text_part(f"{picture.label}, animation frame {index + 1} of {count}:"), _frame_part(frame)]
+        return parts
+
+
+def join(*pieces) -> list:
+    """Return one prompt from text, Picture and prompt-list pieces, in order, merging adjacent text."""
+    result = []
+    for piece in pieces:
+        for item in piece if isinstance(piece, list) else [piece]:
+            if not isinstance(item, (str, Picture)):
+                raise TypeError(f"prompt pieces are text or Picture, received {type(item).__name__}")
+            if isinstance(item, str) and result and isinstance(result[-1], str):
+                result[-1] += item
+            elif item != "":
+                result.append(item)
+    return result
+
+
+def message_content(prompt, image=None) -> list[dict]:
+    """Message content for prompt, a text or a list of text and Picture pieces.
+
+    With text, `image` is None, one path, or a list of paths sent first as labelled
+    frames ("Frame 0:", "Frame 1:", ...), then the text. A list prompt places its
+    pictures itself and takes no `image`.
     """
+    if isinstance(prompt, list):
+        if image is not None:
+            raise ValueError("a prompt with pictures in place takes no separate images")
+        return [part for piece in prompt
+                for part in (picture_parts(piece) if isinstance(piece, Picture) else [text_part(piece)])]
     if image is None:
         return [text_part(prompt)]
     if isinstance(image, (str, Path)):
@@ -153,6 +222,10 @@ class MissingCachedRequest(RuntimeError):
     """A cache-only lookup has no response for the request body."""
 
 
+class TransportFailure(RuntimeError):
+    """A request timed out or the service aborted it on every attempt; the cache records it for replays."""
+
+
 class OptionScoringError(RuntimeError):
     """The server returned insufficient probability information to score the options."""
 
@@ -219,8 +292,10 @@ class VLMClient:
     def _request(self, path: str, body: dict, *, retries=RATE_LIMIT_RETRIES) -> dict:
         """POST body to path and return a decoded completion with choices and usage.
 
-        Raise RuntimeError for HTTP rejection, ConnectionError for network failure,
-        TimeoutError on timeout and ValueError for malformed JSON.
+        Send the same body again after a timeout or a service abort of JSON generation, up to
+        TRANSPORT_ATTEMPTS in all, then raise TransportFailure. Raise RuntimeError for other
+        HTTP rejections (rate limits after their retries), ConnectionError for network failure
+        and ValueError for malformed JSON.
         """
         headers = {"Content-Type": "application/json"}
         if self.settings.api_key:
@@ -230,24 +305,32 @@ class VLMClient:
             data=json.dumps(body).encode(),
             headers=headers,
         )
-        for attempt in range(retries + 1):
+        limited = 0
+        failures = []
+        while len(failures) < TRANSPORT_ATTEMPTS:
             try:
                 with urllib.request.urlopen(req, timeout=self.settings.timeout_s) as reply:
                     return json.load(reply)
             except urllib.error.HTTPError as error:
                 with error:
                     detail = error.read().decode("utf-8", errors="replace")
-                if error.code != 429 or attempt == retries:
-                    if self.settings.api_key:
-                        detail = detail.replace(self.settings.api_key, "[redacted]")
+                if self.settings.api_key:
+                    detail = detail.replace(self.settings.api_key, "[redacted]")
+                if error.code == 400 and JSON_GENERATION_REJECTION in detail:
+                    failures.append("service aborted JSON generation")
+                    continue
+                if error.code != 429 or limited == retries:
                     raise RuntimeError(f"VLM server returned HTTP {error.code}: {detail}") from None
                 with self._lock:
                     self.stats.rate_limit_retries += 1
-                time.sleep(2**attempt)
+                time.sleep(2**limited)
+                limited += 1
             except (TimeoutError, urllib.error.URLError) as error:
                 if isinstance(error, TimeoutError) or isinstance(error.reason, TimeoutError):
-                    raise TimeoutError(f"VLM request timed out after {self.settings.timeout_s:g} seconds (VLM_TIMEOUT_S)") from None
+                    failures.append(f"timed out after {self.settings.timeout_s:g} seconds (VLM_TIMEOUT_S)")
+                    continue
                 raise ConnectionError("VLM server not reachable") from None
+        raise TransportFailure(f"request failed {TRANSPORT_ATTEMPTS} times: " + "; ".join(failures))
 
     @property
     def model_id(self) -> str:
@@ -263,13 +346,18 @@ class VLMClient:
     def chat(self, messages: list[dict], **params) -> dict:
         """Return the decoded completion for messages and request overrides params.
 
-        Raises ConnectionError for an unreachable server, TimeoutError on timeout,
-        RuntimeError for HTTP rejection or cache-only miss, ValueError for invalid
-        JSON, TypeError for unserializable parameters and sqlite3.Error on cache failure.
+        Raises ConnectionError for an unreachable server, TransportFailure when every attempt
+        timed out or was aborted by the service, RuntimeError for HTTP rejection or cache-only
+        miss, ValueError for invalid JSON, TypeError for unserializable parameters and
+        sqlite3.Error on cache failure.
 
-        For sampled calls pass temperature > 0 and a distinct seed per sample:
-        the seed is part of the cache key, so each sample is cached separately.
+        Every request carries SAMPLING_PARAMETERS; params that set one of them raise ValueError.
+        For repeated samples pass a distinct seed per sample: the seed is part of the cache key,
+        so each sample is cached separately.
         """
+        fixed = sorted(SAMPLING_PARAMETERS.keys() & params.keys())
+        if fixed:
+            raise ValueError(f"sampling parameters are the same for every request: {', '.join(fixed)}")
         pixels = self.settings.image_min_tokens * PIXELS_PER_TOKEN
         size = {"min_pixels": pixels}
         if pixels > EXPLICIT_MAX_PIXELS_THRESHOLD:
@@ -281,7 +369,7 @@ class VLMClient:
                 content = [dict(part, **size)
                            if part.get("type") == "image_url" else part for part in content]
             sized.append(dict(message, content=content))
-        body = dict(model=self.model_id, messages=sized, temperature=DEFAULT_TEMPERATURE, seed=DEFAULT_SEED, enable_thinking=DEFAULT_THINKING)
+        body = dict(model=self.model_id, messages=sized, **SAMPLING_PARAMETERS, seed=DEFAULT_SEED, enable_thinking=DEFAULT_THINKING)
         body.update(params)
         key = request_key(self.model_id, body)
         with self._lock:
@@ -296,10 +384,19 @@ class VLMClient:
             elapsed = 0.0
             if not cached:
                 if self.cache_only:
+                    with self._lock:
+                        failure = self._cache.get(TRANSPORT_FAILURE_PREFIX + key)
+                    if failure is not None:
+                        raise TransportFailure(failure["reason"])
                     raise MissingCachedRequest(f"Missing cached request {key}")
                 with self._slots:
                     start = time.monotonic()
-                    out = self._request("/chat/completions", body)
+                    try:
+                        out = self._request("/chat/completions", body)
+                    except TransportFailure as error:
+                        with self._lock:
+                            self._cache.put(TRANSPORT_FAILURE_PREFIX + key, self.model_id, dict(reason=str(error)))
+                        raise
                 with self._lock:
                     elapsed = time.monotonic() - start
                     self.stats.seconds += elapsed
@@ -326,7 +423,7 @@ class VLMClient:
         Propagates chat and image_part errors and KeyError or IndexError for malformed replies.
         """
         out = self.chat(
-            [{"role": "user", "content": _content(prompt, image)}], **params
+            [{"role": "user", "content": message_content(prompt, image)}], **params
         )
         return out["choices"][0]["message"]["content"]
 
@@ -345,13 +442,14 @@ class VLMClient:
             raise ValueError(f"model did not return valid JSON: {raw[:200]!r}") from e
 
     def score_options(
-        self, question: str, options: list[str], image=None, *, rotations: int
+        self, question, options: list[str], image=None, *, rotations: int, bound_missing: bool = False
     ) -> OptionScores:
-        """Score question against options, with optional image path(s) and rotations cyclic orders.
+        """Score question (text, or text and Picture pieces) against options, with optional image path(s) and rotations cyclic orders.
 
         For each order, use the best first-token log probability for each stripped
         letter. Divide residual mass equally among missing letters, capping each
-        at the smallest returned probability. Normalize
+        at the smallest returned probability; with bound_missing, each missing letter takes the smallest
+        returned probability (the fifth best), its upper bound. Normalize
         within each order, realign to the original options and average equally.
         Return OptionScores with those probabilities, mean pre-normalization mass
         (including substitutions), and missing option names in presentation order
@@ -375,11 +473,12 @@ class VLMClient:
             listing = "\n".join(
                 f"{label}. {options[index]}" for label, index in zip(labels, order)
             )
-            prompt = f"{question}\n{listing}\nAnswer with a single letter."
+            ending = f"\n{listing}\nAnswer with a single letter."
+            prompt = join(question, ending) if isinstance(question, list) else question + ending
             out = self.chat(
                 [
                     {"role": "system", "content": LETTER_ONLY},
-                    {"role": "user", "content": _content(prompt, image)},
+                    {"role": "user", "content": message_content(prompt, image)},
                 ],
                 max_tokens=OPTION_OUTPUT_TOKENS,
                 logprobs=True,
@@ -401,7 +500,10 @@ class VLMClient:
             returned = [math.exp(item["logprob"]) for item in alternatives]
             names = [options[index] for label, index in zip(labels, order) if label not in best_logprob]
             missing = len(names)
-            share = min(min(returned), max(0, 1 - math.fsum(returned)) / missing) if missing else 0
+            if bound_missing:
+                share = min(returned)
+            else:
+                share = min(min(returned), max(0, 1 - math.fsum(returned)) / missing) if missing else 0
             weights = [math.exp(best_logprob[label]) if label in best_logprob else share for label in labels]
             mass = sum(weights)
             if mass == 0:

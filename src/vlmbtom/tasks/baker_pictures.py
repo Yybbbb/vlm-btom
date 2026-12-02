@@ -1,11 +1,9 @@
-"""Draw Baker stimuli and development contact sheets in memory."""
+"""Draw Baker stimuli in memory."""
 from functools import lru_cache
 from vlmbtom.config import BAKER_CAMPUS_SOURCE, require_source
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-
-from vlmbtom.representation.baker_geometry import occluded
 
 SPRITES = BAKER_CAMPUS_SOURCE / "data/img"
 SCALE = 48
@@ -32,15 +30,6 @@ RETURN_PATH_OFFSET = .18
 FACE_RADIUS = .3
 PATH_COLOR = (84, 170, 255)
 FACE_COLOR = (255, 90, 0)
-SHEET_COLUMNS = 3
-CAMPUS_TILE_WIDTH = 384
-CAMPUS_TILE_HEIGHT = 168
-CAMPUS_ROW_HEIGHT = 188
-HALL_TILE_SIZE = (240, 203)
-HALL_ROW_HEIGHT = 230
-HALL_COLUMN_WIDTH = 260
-HALL_SHEET_ROWS = 4
-TILE_LABEL_HEIGHT = 20
 PARKING_COLOR = (242, 242, 0)
 PLAY_LABEL_COLOR = (0, 204, 0)
 EYE_OFFSETS = (-12, 12)
@@ -48,6 +37,8 @@ EYE_HALF_WIDTH = 4
 EYE_TOP, EYE_BOTTOM = -10, -2
 ENTRANCE_DASH_SPACING = 6
 ENTRANCE_DASH_LENGTH = 12
+# Tolerance for contacts on rectangle boundaries in the visibility test.
+CONTACT_TOLERANCE = 1e-12
 
 
 @lru_cache
@@ -55,6 +46,25 @@ def _sprite(name):
     """Read a source PNG by name and return the display-sized RGBA sprite."""
     return Image.open(require_source(SPRITES / name, "Baker campus sprite")).convert("RGBA").resize(
         (round(SPRITE_WIDTH*SCALE), round(SPRITE_HEIGHT*SCALE)), Image.Resampling.LANCZOS)
+
+
+def occluded(observer, x, y, buildings):
+    """Return a Boolean mask of rays from observer to targets (x, y) touching buildings.
+
+    Buildings are (column, row, width, height) rectangles. Incompatible target
+    array shapes or malformed rectangles raise ValueError.
+    """
+    ox, oy = observer
+    dx = x - ox
+    dy = y - oy
+    blocked = np.zeros(np.broadcast_shapes(np.shape(x), np.shape(y)), dtype=bool)
+    for bx, by, width, height in buildings:
+        left, bottom = bx - .5, by - .5
+        overlaps = ((np.minimum(ox, x) <= left + width) & (np.maximum(ox, x) >= left)
+                    & (np.minimum(oy, y) <= bottom + height) & (np.maximum(oy, y) >= bottom))
+        cross = (left + width / 2 - ox) * dy - (bottom + height / 2 - oy) * dx
+        blocked |= overlaps & (abs(cross) <= width / 2 * abs(dy) + height / 2 * abs(dx) + CONTACT_TOLERANCE)
+    return blocked
 
 
 def shadow_rgb(color):
@@ -74,10 +84,12 @@ def shadow_mask(size, buildings, observer):
     return inside & blocked
 
 
-def _truck_picture(scene, frame, question, eating=None):
+def _truck_picture(scene, frame, question, eating=None, *, unknown=None, shade=True, panel=True):
     """Draw scene at zero-based frame, using question styling when requested.
 
-    eating overrides the displayed face when supplied. Return the RGB picture.
+    eating overrides the displayed face when supplied. unknown is a truck role drawn as a red "?"
+    instead of its truck. shade applies the student's view shading. panel adds the play label under
+    the map (never in question styling). Return the RGB picture.
     Raise KeyError for missing scene fields and IndexError for an unusable path."""
     size = tuple(scene["size"])
     w,h = size
@@ -101,7 +113,7 @@ def _truck_picture(scene, frame, question, eating=None):
     if question:
         goals = [goals[0], scene["parking_spots"][1], None]
     for role, loc in enumerate(goals):
-        if loc and question and role == 1:
+        if loc and (question and role == 1 or role == unknown):
             draw.text(point(*loc),"?",anchor="mm",font=ImageFont.load_default(size=QUESTION_FONT_SIZE),
                       fill="red",stroke_width=1,stroke_fill="red")
         elif loc:
@@ -134,9 +146,12 @@ def _truck_picture(scene, frame, question, eating=None):
     if eating is not None:
         eat = eating
     paste("agent1_eat.png" if eat else "agent1.png",pos)
-    mask = shadow_mask(size, buildings, tuple(pos))
     pixels = np.array(im)
-    pixels[mask] = shadow_rgb(pixels[mask])
+    if shade:
+        mask = shadow_mask(size, buildings, tuple(pos))
+        pixels[mask] = shadow_rgb(pixels[mask])
+    if not panel:
+        return Image.fromarray(pixels)
     display = Image.new("RGB", (im.width, im.height + PANEL_HEIGHT), "white")
     display.paste(Image.fromarray(pixels))
     if not question:
@@ -154,6 +169,67 @@ def truck_step(scene, frame, *, eating=None):
     if not 0 <= frame < len(scene["path"]):
         raise IndexError("Frame outside campus path")
     return _truck_picture(scene, frame, False, eating)
+
+
+# The familiarization figure of run_experiment.m: 661 by 501 pixels, with MATLAB's default axes
+# at these figure fractions (left, bottom, width, height) showing data 0 to size + 1 on both axes.
+FIGURE_SIZE = (661, 501)
+FIGURE_AXES = (.13, .11, .775, .815)
+POINTS_TO_PIXELS = 96 / 72
+LABEL_POINTS = 20
+LABEL_BOTTOM, LABEL_HEIGHT = 10, 30
+LABEL_COLORS = {"Play: click to see next step": (0, 204, 0), "Pause": (255, 0, 0)}
+ARROW_HEAD = 10
+
+
+def familiarization_picture(scene, frame, *, shade, unknown=None, label=None, annotations=()):
+    """Draw scene at path index frame on the familiarization figure, with its click label and annotations.
+
+    The map is the campus drawing above (square cells). label is the click label at the figure bottom.
+    annotations follow MATLAB's annotation in figure fractions: dicts with kind (textarrow, textbox or
+    line), x and y (tail then head) or box (left, bottom, width, height), text, points and bold.
+    Return the RGB picture.
+    """
+    w, h = scene["size"]
+    left, bottom, across, up = FIGURE_AXES
+    width, height = round((w + 1) * SCALE / across), round((h + 1) * SCALE / up)
+    canvas = Image.new("RGB", (width, height), "white")
+    canvas.paste(_truck_picture(scene, frame, False, unknown=unknown, shade=shade, panel=False),
+                 (round(left * width), round((1 - bottom - up) * height)))
+    draw = ImageDraw.Draw(canvas)
+    zoom = height / FIGURE_SIZE[1]
+
+    def pixel(fx, fy):
+        return fx * width, (1 - fy) * height
+
+    def font(points):
+        return ImageFont.load_default(size=round(points * POINTS_TO_PIXELS * zoom))
+
+    for note in annotations:
+        bold = dict(stroke_width=1, stroke_fill="black") if note.get("bold") else {}
+        if note["kind"] == "textbox":
+            x, y, _, box_height = note["box"]
+            draw.multiline_text(pixel(x, y + box_height), note["text"], fill="black", font=font(note["points"]), **bold)
+            continue
+        tail, head = pixel(note["x"][0], note["y"][0]), pixel(note["x"][1], note["y"][1])
+        draw.line([tail, head], fill="black", width=1)
+        if note["kind"] == "line":
+            continue
+        direction = np.subtract(head, tail) / np.hypot(*np.subtract(head, tail))
+        normal = direction[::-1] * [-1, 1]
+        base = np.subtract(head, ARROW_HEAD * zoom * direction)
+        draw.polygon([tuple(head), tuple(base + ARROW_HEAD * zoom / 3 * normal), tuple(base - ARROW_HEAD * zoom / 3 * normal)],
+                     fill="black")
+        text_font = font(note["points"])
+        box = draw.multiline_textbbox((0, 0), note["text"], font=text_font, align="center")
+        text_width, text_height = box[2] - box[0], box[3] - box[1]
+        # A text arrow's string is centred on its tail.
+        draw.multiline_text((tail[0] - text_width / 2, tail[1] - text_height / 2), note["text"], fill="black",
+                            font=text_font, align="center")
+    if label:
+        centre = (width / 2, height - (LABEL_BOTTOM + LABEL_HEIGHT / 2) * zoom)
+        draw.text(centre, label, fill=LABEL_COLORS[label], anchor="mm", font=font(LABEL_POINTS))
+    return canvas
 
 
 def truck_question(scene):
@@ -220,24 +296,3 @@ def _hall_picture(layout, path, configuration):
             draw.ellipse((x+dx-EYE_HALF_WIDTH, y+EYE_TOP, x+dx+EYE_HALF_WIDTH, y+EYE_BOTTOM), fill="black")
     return image
 
-
-def truck_sheet(pictures):
-    """Return an RGB check sheet for ordered step pictures followed by the question image."""
-    sheet = Image.new("RGB", (CAMPUS_TILE_WIDTH*SHEET_COLUMNS, CAMPUS_ROW_HEIGHT*((len(pictures)+SHEET_COLUMNS-1)//SHEET_COLUMNS)), "white")
-    for j, picture in enumerate(pictures):
-        x, y = j%SHEET_COLUMNS*CAMPUS_TILE_WIDTH, j//SHEET_COLUMNS*CAMPUS_ROW_HEIGHT
-        tile = picture.resize((CAMPUS_TILE_WIDTH, CAMPUS_TILE_HEIGHT), Image.Resampling.LANCZOS)
-        sheet.paste(tile, (x, y+TILE_LABEL_HEIGHT))
-        label = "Question" if j == len(pictures)-1 else f"Step {j+1}"
-        ImageDraw.Draw(sheet).text((x+4, y+2), label, fill="black")
-    return sheet
-
-
-def hall_sheet(tiles):
-    """Return an RGB check sheet for tiles supplied as ordered (label, picture) pairs."""
-    sheet = Image.new("RGB", (SHEET_COLUMNS*HALL_COLUMN_WIDTH, HALL_SHEET_ROWS*HALL_ROW_HEIGHT), "white")
-    for i, (label, picture) in enumerate(tiles):
-        x, y = (i % SHEET_COLUMNS)*HALL_COLUMN_WIDTH, (i // SHEET_COLUMNS)*HALL_ROW_HEIGHT
-        sheet.paste(picture.resize(HALL_TILE_SIZE, Image.Resampling.LANCZOS), (x, y+TILE_LABEL_HEIGHT))
-        ImageDraw.Draw(sheet).text((x+8, y+4), label, fill="black")
-    return sheet

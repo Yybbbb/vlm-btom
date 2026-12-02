@@ -39,46 +39,43 @@ def save_text(path, content):
         temporary.unlink(missing_ok=True)
 
 
-def choice_file(folder, design):
-    return folder / "representation/choices" / f"{design}.json"
+def rating_agreement_file(folder):
+    """Return the per-trial rating-agreement format choices of a run folder (an ablation of component 0)."""
+    return folder / "representation/format_choice_rating_agreement.json"
 
 
-def load_representations(task, source, *, format_candidates, model=None, heldout=False):
-    """Load valid format readings, ratings and rejected attempts by trial."""
-    folder = run_folder(task, source, model, heldout=heldout) / "representation/format_choice"
+def load_representations(folder, *, format_candidates):
+    """Load valid format readings, their records and formats, and rejected attempts by trial from a run folder."""
+    representation = folder / "representation"
+    folder = representation / "format_choice"
+    formats = {row["id"]: row["candidates"]
+               for row in json.loads((representation / "format_choice.json").read_text())["trials"]}
     trials = {}
     for name in format_candidates:
         path = folder / f"{name}.json"
         for row in json.loads(path.read_text()):
-            trial = trials.setdefault(row["id"], dict(scene=None, texts={}))
+            trial = trials.setdefault(row["id"], {})
             key = f"format_choice/{name}"
             samples = [s for s in row["readings"] if s["record"] is not None]
-            trial.setdefault("direct_ratings", {})[key] = [sample.get("rating") for sample in samples]
             trial.setdefault("dropped", {})[key] = [
                 dict(seed=s["seed"], faults=s["faults"]) for s in row["readings"] if s["record"] is None
             ]
-            if any("weight" in s for s in samples):
-                trial.setdefault("weights", {})[key] = [s["weight"] for s in samples]
             trial.setdefault("readings", {})[key] = [
                 sample["text"] for sample in samples
             ]
+            trial.setdefault("records", {})[key] = [sample["record"] for sample in samples]
+            if name in formats[row["id"]]:
+                trial.setdefault("formats", {})[key] = formats[row["id"]][name]
     return trials
 
 
-def run_folder(task, source, model=None, *, heldout=False):
-    """Return the selected model's output path for the task and scene source."""
+def run_folder(task, model=None):
+    """Return the selected model's output path for the task: outputs/models/<model>/<task>/."""
     if model is None:
         model = load_settings().model
     if not model or Path(model).name != model or model in (".", ".."):
         raise ValueError("Model must be a single folder name")
-    folder = OUTPUT_ROOT / "models" / model / task
-    if heldout:
-        folder /= "heldout"
-    if source == "truth":
-        folder /= "truth_scenes"
-    elif source != "reader":
-        raise ValueError(source)
-    return folder
+    return OUTPUT_ROOT / "models" / model / task
 
 
 def trial_folder(folder, trial_ids):

@@ -4,11 +4,11 @@ import math
 import numpy as np
 from PIL import Image
 
-from vlmbtom.representation.baker1 import world
 from ...vlm.client import ordered_map
 from ..sampling import draws, score_options
 from ..selection import merge, score, select
 from ..comparison import rgb_error
+from ..rules import check_truck_scene
 from vlmbtom.tasks import baker_pictures
 from vlmbtom.tasks.baker import CUISINES
 from .perception import PictureError, bounds, detect, save_candidate_crops, geometry, track
@@ -140,7 +140,7 @@ def read(client, images, directory):
             scene = assemble(reply["scene"], objects, size)
             scene["path"] = track(frames, images, scene["path"][0], size, pitch)
             try:
-                world(scene)
+                check_truck_scene(scene)
             except ValueError as exc:
                 raise RejectedReading(str(exc)) from exc
             end = tuple(scene["path"][-1])

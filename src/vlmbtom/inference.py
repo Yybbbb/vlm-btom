@@ -30,16 +30,6 @@ def mixture(posteriors, weights) -> np.ndarray:
     return w @ posteriors
 
 
-def mix_answers(rows, weights):
-    """Average scale answers over available positive-weight rows."""
-    kept = [(row, w) for row, w in zip(rows, weights, strict=True) if row is not None and w > 0]
-    if not kept:
-        return None
-    tags = list(kept[0][0])
-    values = mixture([[row[tag] for tag in tags] for row, _ in kept], [w for _, w in kept])
-    return dict(zip(tags, values.tolist(), strict=True))
-
-
 def rating_scale(answers, questions, queries):
     """Convert mixed scale answers for distribution questions to unit mass."""
     if answers is None:
@@ -48,8 +38,17 @@ def rating_scale(answers, questions, queries):
     minima = {q["tag"]: q["min"] for q in queries}
     for _, _, tags, scale in questions:
         if scale is None:
+            if any(answers[tag] is None for tag in tags):
+                result.update(dict.fromkeys(tags))
+                continue
             weights = [answers[tag] - minima[tag] for tag in tags]
             if sum(weights) <= 0:
                 return None
             result.update(zip(tags, normalize(weights).tolist(), strict=True))
     return result
+
+
+def value_scores(marginal_likelihoods, costs, cost_weight):
+    """Return V(R) = log P(a | R) - cost_weight * C(R) per format and exp(V(R)) renormalized over the formats."""
+    values = np.log(np.asarray(marginal_likelihoods, float)) - cost_weight * np.asarray(costs, float)
+    return values, normalize(np.exp(values - values.max()))

@@ -1,45 +1,13 @@
-"""Represent the grid and route in a participant's pirate picture."""
-from ..scene_reading.aboody2.scene import invalid
-from .world import Inventory, World, fixed, rectangle
+"""Name the pirates, their choice and the picture caption."""
 
 STIMULUS = "picture"
-INVENTORY = Inventory(('land', 'beach', 'ship', 'map'), {'fetched_map': False})
+# The agents and the choice the instructions give them.
+AGENT = "the pirates"
+MOVES = ("sail to the map on the green square, then to the beach", "sail straight to the beach without the map")
 
 
-def frames_caption(shown, total):
-    """Return the caption for shown of total images. Raise ValueError unless both counts equal one."""
-    if shown != 1 or total != 1:
+def frames_caption(count):
+    """Return the caption for count images. Raise ValueError unless count is one."""
+    if count != 1:
         raise ValueError("expected one displayed picture for this trial")
-    return "The image above shows the picture participants saw."
-
-
-def world(scene):
-    """Return a World for the picture scene or raise ValueError with its validation error."""
-    if not isinstance(scene, dict) or set(scene) != {"width", "height", "land", "beach", "ship", "map", "fetched_map"}:
-        raise ValueError("expected grid dimensions, land, beach, ship, map and fetched_map")
-    width = scene["width"]
-    height = scene["height"]
-    if type(width) is not int or type(height) is not int or width != height or width < 1:
-        raise ValueError("expected positive square grid dimensions")
-    land = scene["land"]
-    if not isinstance(land, list) or not land:
-        raise ValueError("expected a nonempty list of land cells")
-    reading = dict(island=[*land, scene["beach"]], beach=scene["beach"],
-                   ship=scene["ship"], map=scene["map"], via_map=scene["fetched_map"])
-    reason = invalid(reading, (range(width + 1), range(height + 1)))
-    if reason:
-        raise ValueError(reason)
-    things = {name: fixed(name, [tuple(scene[name])]) for name in ("beach","ship","map")}
-    things["land"] = fixed("land", map(tuple, land))
-    ground = rectangle(width, height)
-    return World(1, things, ground, {"fetched_map": scene["fetched_map"]}, INVENTORY)
-
-
-def describe(scene):
-    """Return a plain-text account of the grid, cells and route stored in scene."""
-    w = world(scene)
-    route = "goes to the map before the island" if w.fact("fetched_map") else "goes directly to the island"
-    return (f"The grid has {scene['width']} columns and {scene['height']} rows. Cells are (column, row), "
-            f"counting from (0, 0) at the top left. The island land cells are {list(w.cells('land'))}. "
-            f"The beach is at {w.cell('beach')}, the ship at {w.cell('ship')}, and the map at {w.cell('map')}. "
-            f"The route {route}.")
+    return "The picture labelled Frame 0 is the picture participants saw."

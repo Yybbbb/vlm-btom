@@ -3,7 +3,7 @@ from vlmbtom.tasks.baker import MIN_PATH_CELLS
 
 from heapq import heappop, heappush
 
-from vlmbtom.representation.baker2 import world
+from ..rules import check_hall_scene
 
 from .reader import reconstruction_error
 
@@ -81,7 +81,7 @@ def refine(image, reading, budget=EXPANSION_BUDGET):
     error, _, path = valid[0]
     kept = dict(scene, path=list(path), final_cell=path[-1])
     try:
-        world(kept)
+        check_hall_scene(kept)
     except ValueError as exc:
         return dict(result, failure=str(exc))
     result.update(scene=kept, error=error, reproduces_picture=error == 0,

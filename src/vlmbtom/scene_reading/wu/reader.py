@@ -11,14 +11,14 @@ import numpy as np
 from PIL import Image
 
 from ...results import save
-from ...vlm.client import VLMClient, ordered_map
-from ..sampling import CANDIDATE_SAMPLING, OPTION_ROTATIONS
+from ...tasks.wu_frames import with_paths
+from ...vlm.client import OPTION_ROTATIONS, VLMClient, ordered_map
+from ..sampling import CANDIDATE_SEEDS
 from . import grid
 from . import panel
 from . import pointing
 from . import tracking
 from .scene import invalid_reason
-from .scene import with_paths
 
 # Wall strips must be more dark than light. Binary option votes require a majority.
 WALL_DARKNESS = 0.5
@@ -85,12 +85,12 @@ class ReadingRequests:
         return scores.probs
 
 
-def _candidate(requests, path, dimensions, walls, patches, temperature, seed):
-    """Read path with requests at temperature and seed. Return the scene and pointer pair, reconstruction error and rejection
+def _candidate(requests, path, dimensions, walls, patches, seed):
+    """Read path with requests at seed. Return the scene and pointer pair, reconstruction error and rejection
     reason after tracking patches and checking movement within dimensions and walls.
     """
     pointer, reason = requests.read_json(
-        pointing.prompt(dimensions), path, max_tokens=POINTER_JSON_TOKENS, temperature=temperature, seed=seed
+        pointing.prompt(dimensions), path, max_tokens=POINTER_JSON_TOKENS, seed=seed
     )
     reason = reason or pointing.validate(pointer, dimensions)
     if reason:
@@ -138,10 +138,10 @@ def _select_candidate(requests, path, dimensions, walls, patches):
     best_error = float("inf")
     best = None
     reasons = []
-    for index, (temperature, seed) in enumerate(CANDIDATE_SAMPLING):
+    for index, seed in enumerate(CANDIDATE_SEEDS):
         requests.stage("pointer", frame=0, index=index)
         candidate, error, reason = _candidate(
-            requests, path, dimensions, walls, patches, temperature, seed
+            requests, path, dimensions, walls, patches, seed
         )
         if reason:
             requests.failure("rejected_candidate", reason, index=index)

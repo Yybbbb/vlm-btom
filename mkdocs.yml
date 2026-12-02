@@ -47,7 +47,6 @@ plugins:
             Tasks and data: 任务与数据
             Scene reading: 场景读取
             Per-task packages: 各任务软件包
-            Quantity code: 可执行测量函数
             Format choice: 表征格式选择
             Bayesian inference: 贝叶斯推断
             Representation: 表征
@@ -65,7 +64,6 @@ nav:
           - Method: code/scene-reading.md
           - Per-task packages: code/packages.md
       - Representation: code/representation.md
-      - Quantity code: code/quantity-code.md
       - Format choice: code/format-choice.md
       - Bayesian inference: code/bayesian-inference.md
       - Measuring tools and scoring: code/scoring.md

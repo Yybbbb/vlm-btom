@@ -1,34 +1,29 @@
 # Measuring tools and scoring
 
-| Tool | Default inputs |
+| Tool | Inputs |
 | --- | --- |
-| `forced_choice` | Cache-only frames baseline, scene text and every candidate text. |
+| `forced_choice` | The VLM-alone baseline: every frame and the question picture, answered from stored replies unless `run_task --send-baseline-requests`. With the rating-agreement ablation, also each valid reading's text. |
 
-The task runner averages usable quantity proposals per trial and question. Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format-choice readings. The inference summary reports point estimates and finite trial–question counts on development and the whole split size on held-out runs. Bootstrap intervals accompany estimates in `metrics.json`. [Inference inputs](bayesian-inference.md)
+Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format readings. The inference summary reports point estimates and finite trial–question counts. Bootstrap intervals accompany estimates in `metrics.json`. [Inference inputs](bayesian-inference.md)
 
 ## Readouts
 
 | Module | Entry points | Inputs → outputs |
 | --- | --- | --- |
-| `inputs.py` | `inputs`, `response_screen` | Build each rating prompt from the selected input and attach the shared response picture when the task supplies one. |
+| `inputs.py` | `stimulus`, `with_question`, `measure_inputs` | Label every frame (Frame 0, …) and the question picture (Question picture) of a trial with their caption; a text goes after the question picture. Format proposals and readings use the same pictures. |
 | `forced_choice.py` | `choices`, `header`, `rate` | Average two option orders to map endpoint choices to a rating. For a distribution, score all options together. |
-| `bayesian.py` | `prepare`, `rate` | Judge weighted readings and return state-group likelihoods, posteriors and marginal likelihoods. |
+| `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | Propose a trial's states and priors from its environment; validate a thinking reply with one correction; Bayes per format; expected answers. |
+| `key_steps.py` | `request_steps`, `rate` | Ask for a reading's key steps, score each state's probability of the moves made from option log-probabilities, and return posteriors and P(a ∣ R). |
 
-Missing input blocks yield the scale midpoint or uniform group probabilities.
+A missing input, a transport failure or an option letter outside the top log probabilities leaves the answer missing (null); it is counted in the diagnostics and left out of scoring.
 
-## Candidate selection
-
-| Usefulness | Calculation on development trials and questions |
-| --- | --- |
-| `development_fit` | One minus mean absolute error in units of the scale range. Distribution questions use probabilities. |
-
-Rank nonempty candidates by mean fit, breaking ties by fewer entries and then name. Leave-one-out mean fit excludes the test trial. Eligibility and entry-count ties use all trial schemas. Fit excludes `everything`.
+Questions on different scales are never pooled. When every question shares one scale (Wu, Aboody), scores have a pooled scope; otherwise each group whose questions share a scale is a headline scope (food trucks: desire on 1–7 and belief as probabilities). Summaries show the headline scopes with intervals, then each question.
 
 ## Participant comparisons
 
-The direct run requests paired contrasts against the frame baseline for rated fit winners and their picture-plus-text inputs. Inference requests no paired contrasts. Align human means and references by trial and query. For distribution groups, subtract the scale minimum and divide by the within-group sum. Use 10,000 bootstrap draws of whole trials for paired correlation and MAE differences, and use 1,000 participant splits to estimate agreement.
+Neither runner requests paired contrasts. Align human means and references by trial and query. For distribution groups, subtract the scale minimum and divide by the within-group sum. Use 10,000 bootstrap draws of whole trials for correlation and MAE intervals, and use 1,000 participant splits to estimate agreement.
 
 | Module | Entry points | Inputs → outputs |
 | --- | --- | --- |
 | `metrics.py` | `corrected_correlation`, `participant_halves`, `participant_means` | Average available ratings per question and split participants into halves to estimate agreement. |
-| `scoring.py` | `score` | Compare each predictor with human judgments and estimate their difference using shared bootstrap trial indices and each predictor’s own finite observations. |
+| `scoring.py` | `score` | Compare each predictor with human judgments over its own finite observations, using shared bootstrap trial indices. |

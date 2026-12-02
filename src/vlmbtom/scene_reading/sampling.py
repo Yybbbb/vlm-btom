@@ -4,30 +4,29 @@ import json
 
 import numpy as np
 
-from ..vlm.client import ordered_map
+from ..vlm.client import OPTION_ROTATIONS, ordered_map
 
-# The reader protocol uses one greedy reading and five sampled alternatives.
-CANDIDATE_SAMPLING = ((0, 0), *((0.7, seed) for seed in range(5)))
+# The reader protocol samples five readings, seeds 0 to 4, at the client's shared sampling settings.
+CANDIDATE_SEEDS = tuple(range(5))
+# Option draws: the most probable option per question, then five random draws (seeds 1 to 5).
+OPTION_DRAWS = 6
 
 
 # Whole-picture requests reserve this many completion tokens for JSON.
 JSON_TOKENS = 1024
-# Two rotations balance the order of the single-token options.
-OPTION_ROTATIONS = 2
 
 
 def proposals(client, path, prompt):
-    """Ask client about picture path with prompt. Yield raw, scene, reason, temperature and seed.
+    """Ask client about picture path with prompt once per seed. Yield raw, scene, reason and seed.
 
     Client errors propagate. Malformed replies carry a reason."""
-    def ask(sample):
-        """Return the decoded candidate for a temperature and seed pair. Client errors propagate."""
-        temperature, seed = sample
-        raw = client.text(prompt, image=path, temperature=temperature, seed=seed,
+    def ask(seed):
+        """Return the decoded candidate for seed. Client errors propagate."""
+        raw = client.text(prompt, image=path, seed=seed,
                           max_tokens=JSON_TOKENS, response_format={"type": "json_object"})
-        return dict(parse_reply(raw), temperature=temperature, seed=seed)
+        return dict(parse_reply(raw), seed=seed)
 
-    yield from ordered_map(client, ask, CANDIDATE_SAMPLING)
+    yield from ordered_map(client, ask, CANDIDATE_SEEDS)
 
 
 def parse_reply(raw):
@@ -50,7 +49,7 @@ def score_options(client, prompt, options, image, *, coverage=False):
 
 def draws(distributions):
     """Yield (seed, option indices) for aligned distributions. Invalid probabilities raise ValueError."""
-    for seed in range(len(CANDIDATE_SAMPLING)):
+    for seed in range(OPTION_DRAWS):
         rng = np.random.default_rng(seed)
         indices = [rng.choice(len(p), p=p) if seed else np.argmax(p) for p in distributions]
         yield seed, indices

@@ -105,24 +105,15 @@ def split_half(matrix, queries, groups, failures):
                 corrected=corrected_correlation(mean) if mean is not None and mean != -1 else None)
 
 
-def reference_rows(data, ids, failures):
-    """Return midpoint and available designed-label references from data for ids. Record omissions in failures."""
+def reference_rows(data, ids):
+    """Return the constant row for ids: each question's scale midpoint, or 1/n in a group of n questions in data."""
     queries = data["queries"]
     tags = [query["tag"] for query in queries]
-    groups = data.get("groups", [])
-    references = {}
     midpoint = [(query["min"] + query["max"]) / 2 for query in queries]
-    for group in groups:
+    for group in data.get("groups", []):
         for tag in group["tags"]:
             midpoint[tags.index(tag)] = 1 / len(group["tags"])
-    references["constant"] = [midpoint] * len(ids)
-    if data["task"] in ("wu1", "wu2"):
-        labels = [trial["designed_label"] for trial in data["trials"] if trial["id"] in ids]
-        if all(label in ("help", "hinder") for label in labels):
-            references["designed_label"] = [[queries[0]["max"] if label == "help" else queries[0]["min"]] for label in labels]
-        else:
-            failures.append(dict(kind="omitted_reference", name="designed_label", reason=f"unmapped labels {sorted(set(labels)-{'help', 'hinder'})}"))
-    return references
+    return {"constant": [midpoint] * len(ids)}
 
 
 def participant_targets(data, human):
@@ -142,11 +133,46 @@ def participant_targets(data, human):
     return matrix, means
 
 
+def _scales(data):
+    """Map each question tag to its scale: probability for a distribution question, else (min, max)."""
+    distribution = {tag for group in data.get("groups", []) if group.get("kind", "distribution") == "distribution"
+                    for tag in group["tags"]}
+    return {q["tag"]: "probability" if q["tag"] in distribution else (q["min"], q["max"]) for q in data["queries"]}
+
+
+def _scopes(data):
+    """Return the question groups by name, plus "ungrouped" for questions in no group."""
+    groups = data.get("groups", [])
+    scopes = {group["name"]: group["tags"] for group in groups}
+    ungrouped = [q["tag"] for q in data["queries"] if not any(q["tag"] in group["tags"] for group in groups)]
+    if ungrouped:
+        scopes["ungrouped"] = ungrouped
+    return scopes
+
+
+def headline_scopes(data):
+    """Return the scopes that pool questions: "pooled" when every question shares one scale, else each
+    group (and the ungrouped questions) whose questions share one scale. Different scales are never pooled.
+    """
+    scales = _scales(data)
+    if len(set(scales.values())) == 1:
+        return ["pooled"]
+    return [name for name, tags in _scopes(data).items() if len({scales[tag] for tag in tags}) == 1]
+
+
+def scope_tags(data, scope):
+    """Return the question tags of a scope: pooled, a group name, ungrouped or one question tag."""
+    if scope == "pooled":
+        return [q["tag"] for q in data["queries"]]
+    return _scopes(data).get(scope, [scope])
+
+
 def score(out, data, human, ratings, failures, contrasts):
     """Save scores under out for data, human responses and ratings.
 
-    Record omissions in failures and paired differences for contrasts. Return
-    pooled and per-question summaries. Invalid shapes raise ValueError.
+    Record omissions in failures and paired differences for contrasts. Return summaries for the
+    headline scopes (pooled, or each group when the questions are on different scales), then for
+    each question. Invalid shapes raise ValueError.
     """
     queries = data["queries"]
     tags = [q["tag"] for q in queries]
@@ -162,14 +188,11 @@ def score(out, data, human, ratings, failures, contrasts):
                              reason="missing rating mean or undefined group normalization"))
     predictors = {name: np.array([[row[tag] for tag in tags] for row in rows], dtype=float)[usable] for name, rows in ratings.items()}
     selected_ids = [trial for trial, keep in zip(ids, usable) if keep]
-    references = reference_rows(dict(data, groups=distributions), selected_ids, failures)
+    references = reference_rows(dict(data, groups=distributions), selected_ids)
     save(out / "references.json", dict(ids=selected_ids, tags=tags,
                                        human=np.where(finite[usable], means[usable], None).tolist(), references=references))
     predictors.update({name: np.asarray(rows).reshape(len(rows), len(tags)) for name, rows in references.items()})
-    scopes = {group["name"]: group["tags"] for group in groups}
-    ungrouped = [tag for tag in tags if not any(tag in group["tags"] for group in groups)]
-    if ungrouped:
-        scopes["ungrouped"] = ungrouped
+    scopes = _scopes(data)
     metrics = {}
     halves = {}
     for name, selected in scopes.items():
@@ -184,32 +207,28 @@ def score(out, data, human, ratings, failures, contrasts):
     if groups and len(metrics) == 1:
         result.update(next(iter(metrics.values())))
     reliability = dict(groups=halves) if len(halves) > 1 else next(iter(halves.values()))
-    result["pooled"] = summarize(means[usable], predictors, failures, "pooled", contrasts)
+    headline = headline_scopes(data)
+    if headline == ["pooled"]:
+        result["pooled"] = summarize(means[usable], predictors, failures, "pooled", contrasts)
     result["questions"] = {tag: summarize(means[usable, i:i+1], {k: v[:, i:i+1] for k, v in predictors.items()},
                                           failures, tag, contrasts) for i, tag in enumerate(tags)}
     save(out / "metrics.json", dict(note=NOTE, **result))
     save(out / "split_half.json", dict(note=NOTE, **reliability))
-    return {"pooled": result["pooled"], **result["questions"]}
+    pooled = {scope: result["pooled"] if scope == "pooled" else metrics[scope] for scope in headline}
+    return {**pooled, **result["questions"]}
 
 
-def summary_table(scores, aliases, count, *, available=None):
-    """Format pooled and question scores for chosen aliases over count trials. Missing series show dashes."""
-    series = ["frames/forced_choice"]
-    for design, name in aliases.items():
-        if design == "format_choice" and "format_choice/chosen_by_value/forced_choice" in scores["pooled"]["metrics"]:
-            names = ("chosen_by_value", "everything", "positions", "grid", "scene_graph", "predicates",
-                     "chosen_by_fit", "chosen_by_fit_left_out")
-            series.extend(f"{design}/{form}/forced_choice" for form in names)
-        elif name is not None:
-            series.extend((f"{name}/forced_choice", f"{design}/chosen_by_fit_left_out/forced_choice"))
-        series.extend(sorted(key for key in scores["pooled"]["metrics"]
-                             if key.startswith(f"{design}/") and key.endswith("/forced_choice")
-                             and key not in series))
-    series.extend(["scene_text/forced_choice", "constant"])
-    if available is not None:
-        series = [key for key in series if key in available or key == "constant"]
-    columns = ["Input / tool", "Pooled r [95%]", "Pooled MAE [95%]"]
-    columns.extend(f"{tag} {metric}" for tag in scores if tag != "pooled" for metric in ("r", "MAE"))
+def summary_table(scores, count, headline):
+    """Format headline and question scores of the VLM-alone baseline and the constant over count trials.
+
+    headline names the scopes that pool questions (pooled, or each group); intervals are shown for them.
+    A missing series shows dashes.
+    """
+    first = scores[headline[0]] if headline else next(iter(scores.values()))
+    series = ["frames/forced_choice", "constant"]
+    columns = ["Series"]
+    columns.extend(f"{scope} {metric} [95%]" for scope in headline for metric in ("r", "MAE"))
+    columns.extend(f"{tag} {metric}" for tag in scores if tag not in headline for metric in ("r", "MAE"))
     columns.append("Trials")
     rows = [columns, ["---"] * len(columns)]
     for name in series:
@@ -218,7 +237,7 @@ def summary_table(scores, aliases, count, *, available=None):
             metrics = summary["metrics"].get(name, {})
             for metric in ("r", "mae"):
                 values = ["—" if v is None else f"{v:.4f}" for v in metrics.get(metric, [None] * 3)]
-                cells.append(f"{values[0]} [{values[1]}, {values[2]}]" if scope == "pooled" else values[0])
-        cells.append(str(count) if name in scores["pooled"]["metrics"] else "—")
+                cells.append(f"{values[0]} [{values[1]}, {values[2]}]" if scope in headline else values[0])
+        cells.append(str(count) if name in first["metrics"] else "—")
         rows.append(cells)
     return "".join("| " + " | ".join(row) + " |\n" for row in rows)

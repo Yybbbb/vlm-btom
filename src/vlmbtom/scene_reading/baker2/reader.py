@@ -2,10 +2,10 @@
 
 import json
 
-from vlmbtom.representation.baker2 import world
 from ..sampling import proposals
 from ..selection import score, select
 from ..comparison import rgb_error
+from ..rules import check_hall_scene
 from vlmbtom.tasks.baker_pictures import hall_still
 
 PROMPT = ("The food hall is drawn as square cells with black outlines. A dashed segment on a "
@@ -34,7 +34,7 @@ def assemble(answer, layout, introductory):
         raise ValueError("expected object with path list")
     scene = dict(layout, introductory=introductory, entrance=cell(answer.get("entrance")),
                  final_cell=cell(answer.get("final_cell")), path=[cell(v) for v in answer["path"]])
-    world(scene)
+    check_hall_scene(scene)
     return scene
 
 

@@ -4,7 +4,7 @@
 
 ## `wu`
 
-Wu 共用采样设置，单独执行裁图、追踪、选择与记录。
+Wu 共用采样设置，单独执行裁图、追踪、选择与记录。由 `read_scenes wu1` 或 `wu2` 运行，随后进行像素核验。
 
 | 模块 | 入口 | 输入 → 输出 |
 | --- | --- | --- |
@@ -12,9 +12,9 @@ Wu 共用采样设置，单独执行裁图、追踪、选择与记录。
 | `panel.py` | `read_panel`、`rectangle`、`save_crop` | 整帧读取计时与结果。另用格子裁图核对颜色和持箱状态。 |
 | `pointing.py` | `initial_scene`, `prompt`, `validate` | 先检查首帧坐标，再用这些坐标开始追踪。 |
 | `tracking.py` | `track_objects` | 用首帧物体匹配后续画面中的格子，并衡量所得轨迹能否重现各帧。 |
-| `scene.py` | `canonical`, `invalid_reason`, `with_paths` | 按帧连接位置，检查所得路径上的移动是否可行。 |
+| `scene.py` | `canonical`, `invalid_reason` | 在 `with_paths`（[任务](tasks.zh.md)）跨帧连接的轨迹上，检查记录的移动是否可行。 |
 | `reader.py` | `read_trials` | 保存选定的场景序列及请求日志，便于按试次追查失败原因。 |
-| `pixel_check.py` | `compare`, `pixels` | 直接从画面提取颜色与符号，独立核验读图结果。 |
+| `pixel_check.py` | `compare` | 以 `pixels`（[任务](tasks.zh.md)）直接从画面解码的颜色与符号，以及 `wu1` 的作者动作，独立核验读图结果。 |
 
 ## `aboody1`
 
@@ -62,9 +62,9 @@ Wu 共用采样设置，单独执行裁图、追踪、选择与记录。
 
 | 模块 | 用途 |
 | --- | --- |
-| `python -m vlmbtom.commands.infer_mental_states <task>` | 从已保存的读法推断心理状态，使用 `joint_thinking` 似然 |
-| `python -m vlmbtom.commands.run_task <task>` | 为所选试次评分 |
-| `python -m vlmbtom.commands.read_scenes <task>` | 收集读图结果 |
+| `python -m vlmbtom.commands.run_task <task>` | 直接对试次图片评分（仅 VLM），并按提出的各格式读图 |
+| `python -m vlmbtom.commands.infer_mental_states <task>` | 依据这些读法推断心理状态（组件 4–8） |
+| `python -m vlmbtom.commands.read_scenes <task>` | 运行固定读图器，并按任务规则检查读图结果；与模型无关 |
 | `python -m vlmbtom.commands.build_aboody_tasks` | 转换 Aboody 数据 |
 | `python -m vlmbtom.commands.build_baker_tasks` | 重建 Baker 任务与图片 |
 | `python -m vlmbtom.commands.check_api` | 检查 API 连接 |

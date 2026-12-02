@@ -5,20 +5,21 @@
 | Step | Module | Entry point |
 | --- | --- | --- |
 | Number objects without covering them, or crop each with its surroundings so the VLM can identify it. | `pictures.py` | `components`, `crop_context` |
-| Take one most-likely reply and five seeded samples to obtain alternative scene descriptions. | `sampling.py` | `proposals`, `parse_reply` |
+| Take five seeded samples (seeds 0–4) to obtain alternative scene descriptions. | `sampling.py` | `proposals`, `parse_reply` |
 | Score labels in two orders to reduce order bias. Combine one label per object to form a candidate. | `sampling.py` | `score_options`, `draws` |
 | Measure mismatched ink or squared colour differences to tell how closely a redraw matches the picture. | `comparison.py` | `class_error`, `rgb_error` |
 | Compare each distinct valid scene once. Choose the closest redraw, then the most support, then the earliest reply. | `selection.py` | `groups`, `merge`, `score`, `select` |
 | Save each trial’s reading so it can be reused. Save its reference comparison in `reading/accuracy/<reader>.json`. | `records.py` | `collect` |
+| Check a reading against its task's [rules](#rules). | `rules.py` | `RULES`, `episode_scene` |
 
 ## Task package interface
 
-The four packages loaded by `vlmbtom.commands.read_scenes` provide the following hooks.
+`vlmbtom.commands.read_scenes` runs these readers as a separate command; the model does not use their readings. It runs the Wu frame reader directly and loads the four other packages, which provide the following hooks. After reading, it checks every scene against the task's [rules](#rules).
 
 | Name | Contract |
 | --- | --- |
 | `ARM` | Identifies the task reader and its output subdirectory. |
-| `load` | Load trials from the selected split. |
+| `load` | Load every trial of the task. |
 | `context` | Uses instructions and trial metadata to supply details the pictures alone may omit, such as which carts are open. |
 | `read_trial` | Read the pictures in order and return the selected scene and its evidence. |
 | `accuracy` | Compare the finished reading with the reference so the reader never sees the answer while choosing a scene. |
@@ -35,5 +36,17 @@ The four packages loaded by `vlmbtom.commands.read_scenes` provide the following
 
 
 Hall refinement compares paths by redraw error, path length and cell sequence.
+
+## Rules for fixed scene readings {#rules}
+
+`read_scenes` passes every reading through its task's check in `rules.py` (`RULES`), which raises an error for a scene that breaks a rule; a reading the reader rejected is listed under `rejected_readings` in `reading/diagnostics.json`. The `baker1` and `baker2` readers also apply their checks while choosing a scene. The model does not use these readings.
+
+| Task | Check | A scene passes when it has |
+| --- | --- | --- |
+| `wu1`, `wu2` | `check_wu_scene` | Both players' cells in every frame; box tracks that match the displayed boxes; at most one held box, which is one of the boxes; the time left in every frame; a final result; an integer grid size; a goal cell. `episode_scene` first joins the reader's tracks with its panel readings and rejects a frame without the time left, with more than one held box or with a held box that is not a box, and an episode without a final result. |
+| `aboody1` | `check_egg_scene` | The reader's field checks (`aboody1/scene.py`: a chosen side; each field with its entrance, eggs on distinct cells inside the 25 × 19 field and one prize egg), and no node identifier used twice in a field (the entrance is node 1). |
+| `aboody2` | `check_pirate_scene` | A positive square grid, nonempty land, and the reader's island checks (`aboody2/scene.py`): the beach on the island's edge, ship and map off the island and apart, a connected island, a true-or-false route by the map. |
+| `baker1` | `check_truck_scene` | Buildings inside the map; two distinct walkable parking spots; known cuisines, each truck on a distinct spot; a path of single steps on walkable cells (pauses allowed); an eating verdict, when the reading has one, that is true or false. |
+| `baker2` | `check_hall_scene` | A horizontal corridor of consecutive cells holding the entrance; north, west and east hallways from the corridor to their cart spots; a layout that matches the cell coordinates; a path of single steps from the entrance to the final cell; a true-or-false introductory flag. |
 
 [Per-task packages](packages.md)

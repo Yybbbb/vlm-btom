@@ -1,4 +1,4 @@
-"""Development scene reading for aboody1."""
+"""Scene reading for aboody1."""
 
 from .experiment import ARM, accuracy, context, load, read_trial
 

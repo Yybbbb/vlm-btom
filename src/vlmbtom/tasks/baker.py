@@ -1,4 +1,4 @@
-"""Access the converted Baker campus and food-hall experiments, defaulting to development trials."""
+"""Access the converted Baker campus and food-hall experiments."""
 import json
 from ..config import TASK_ROOT
 
@@ -7,25 +7,23 @@ PARKING_SPOTS = 2
 CUISINES = ("Korean", "Lebanese", "Mexican")
 
 
-def _read(task, split, allow_heldout):
-    if task not in ("baker1", "baker2") or split not in ("dev", "heldout", "all"):
-        raise ValueError("Unknown task or split")
-    if split != "dev" and not allow_heldout:
-        raise ValueError("Held-out access requires allow_heldout=True")
+def _read(task):
+    if task not in ("baker1", "baker2"):
+        raise ValueError(f"Unknown task {task}")
     data = json.loads((TASK_ROOT / task / "data.json").read_text())
-    records = [r for r in data["records"] if split in ("all", r["trial"]["split"])]
+    # The source analysis leaves out the campus scenarios marked analysis_excluded; so does every run here.
+    records = [r for r in data["records"] if not r["trial"]["truth"].get("analysis_excluded")]
     return data, records
 
 
-def load(task, split="dev", allow_heldout=False):
-    """Return task metadata, groups and trials for split, gated by allow_heldout."""
-    data, records = _read(task, split, allow_heldout)
+def load(task):
+    """Return task metadata, groups and every trial the source analysis keeps."""
+    data, records = _read(task)
     metadata = data["metadata"]
-    metadata.pop("model_scales", None)  # Older converted files include this unused field.
     queries = metadata["queries"]
     tags = [q["tag"] for q in queries if task == "baker2" or q["tag"].startswith("belief_")]
     prompts = {q["tag"]: q["prompt"].splitlines() for q in queries if q["tag"] in tags}
-    questions = {"\n".join(lines[1:-1] if task == "baker1" else lines[:-1]) for lines in prompts.values()}
+    questions = {"\n".join(lines[:-1]) for lines in prompts.values()}
     if len(questions) != 1:
         raise ValueError("distribution alternatives must share a question")
     group = dict(name="belief" if task == "baker1" else "configuration", kind="distribution",
@@ -41,7 +39,7 @@ def load(task, split="dev", allow_heldout=False):
     return dict(metadata, groups=groups, trials=[r["trial"] for r in records])
 
 
-def human(task, split="dev", allow_heldout=False):
-    """Return participant IDs and question ratings for the permitted split."""
-    data, records = _read(task, split, allow_heldout)
+def human(task):
+    """Return participant IDs and question ratings for every trial the source analysis keeps."""
+    data, records = _read(task)
     return dict(participants=data["participants"], ratings={r["trial"]["id"]: r["ratings"] for r in records})

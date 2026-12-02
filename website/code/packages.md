@@ -4,7 +4,7 @@ Within `vlmbtom.scene_reading`, Wu’s `__init__.py` contains the package descri
 
 ## `wu`
 
-Wu shares the sampling schedule and runs its own crop, tracking, selection and logging loop.
+Wu shares the sampling schedule and runs its own crop, tracking, selection and logging loop. `read_scenes wu1` or `wu2` runs it, then the pixel check.
 
 | Module | Entry points | Inputs → outputs |
 | --- | --- | --- |
@@ -12,9 +12,9 @@ Wu shares the sampling schedule and runs its own crop, tracking, selection and l
 | `panel.py` | `read_panel`, `rectangle`, `save_crop` | Read timer and result from each full frame. Cell crops support separate colour and held-box checks. |
 | `pointing.py` | `initial_scene`, `prompt`, `validate` | Propose first-frame locations and validate them before tracking. |
 | `tracking.py` | `track_objects` | Match first-frame objects to later cells and measure how well those tracks reproduce the frames. |
-| `scene.py` | `canonical`, `invalid_reason`, `with_paths` | Join positions across frames to check whether the recorded moves are possible. |
+| `scene.py` | `canonical`, `invalid_reason` | Check whether the moves recorded across frames are possible, on the tracks that `with_paths` ([tasks](tasks.md)) joins. |
 | `reader.py` | `read_trials` | Save each selected episode and its request log so failed readings can be traced to a trial. |
-| `pixel_check.py` | `compare`, `pixels` | Read colours and symbols directly from the frames to check the reader independently. |
+| `pixel_check.py` | `compare` | Check the reader independently against the colours and symbols `pixels` ([tasks](tasks.md)) decodes from the frames, and for `wu1` the authored moves. |
 
 ## `aboody1`
 
@@ -62,9 +62,9 @@ Wu shares the sampling schedule and runs its own crop, tracking, selection and l
 
 | Module | Purpose |
 | --- | --- |
-| `python -m vlmbtom.commands.infer_mental_states <task>` | Infer mental states from saved readings with `joint_thinking` as the likelihood |
-| `python -m vlmbtom.commands.run_task <task>` | Rate trials from the selected split |
-| `python -m vlmbtom.commands.read_scenes <task>` | Collect scene readings |
+| `python -m vlmbtom.commands.run_task <task>` | Rate the trial pictures directly (VLM alone) and read each trial into its proposed formats |
+| `python -m vlmbtom.commands.infer_mental_states <task>` | Infer mental states from those readings (components 4–8) |
+| `python -m vlmbtom.commands.read_scenes <task>` | Run a fixed scene reader and check its readings against the task's rules; separate from the model |
 | `python -m vlmbtom.commands.build_aboody_tasks` | Convert Aboody materials |
 | `python -m vlmbtom.commands.build_baker_tasks` | Rebuild Baker tasks and images |
 | `python -m vlmbtom.commands.check_api` | Check API connectivity |

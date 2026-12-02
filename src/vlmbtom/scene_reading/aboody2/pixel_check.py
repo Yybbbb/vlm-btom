@@ -11,7 +11,7 @@ from .grid import CELL_INSET_END, CELL_INSET_START, boundaries
 from .palette import OBJECT_COLORS, OBJECT_COLOR_TOLERANCE
 
 
-# Development trials whose direct routes supply the dash template.
+# The two trials whose direct routes supply the dash template.
 DIRECT_ROUTE_TRIAL_IDS = ("trial_36_20_0X", "trial_12_20_0X")
 MIN_OBJECT_FILL = 0.07
 DASH_COLOR = (255, 217, 102)
@@ -20,7 +20,7 @@ DASH_COLOR_TOLERANCE = 20
 
 @cache
 def _direct_template():
-    """Return dash coordinates shared by the two direct development pictures. Missing references raise FileNotFoundError and different patterns raise ValueError."""
+    """Return dash coordinates shared by the two direct-route pictures. Missing references raise FileNotFoundError and different patterns raise ValueError."""
     trials = {trial["id"]: trial["images"] for trial in load("aboody2")["trials"]}
     templates = []
     for ident in DIRECT_ROUTE_TRIAL_IDS:
@@ -40,7 +40,7 @@ def _direct_template():
 
 def shared_template(templates):
     if not np.array_equal(*templates):
-        raise ValueError("direct development pictures have different dash coordinates")
+        raise ValueError("the direct-route pictures have different dash coordinates")
     return templates[0]
 
 

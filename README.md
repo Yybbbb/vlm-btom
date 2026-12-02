@@ -1,6 +1,6 @@
 # VLM-BToM
 
-The model proposes formats, reads each trial’s pictures in those formats and combines the readings by Bayesian inference. A second design, `quantity_code`, provides a comparison. The Baker builder also reconstructs the food hall, outside the five experiments.
+The model proposes formats, reads each trial’s pictures in those formats and combines the readings by Bayesian inference. The VLM alone, answering from the pictures, is the baseline. The Baker builder also reconstructs the food hall, outside the five experiments.
 
 ## Quick start
 
@@ -11,7 +11,7 @@ uv sync
 uv run --no-sync python -m vlmbtom.commands.check_api
 ```
 
-To prepare a dataset, run its reader and score predictions, follow [Running experiments](website/experiments.md).
+To prepare a dataset, run the model and score its predictions, follow [Running experiments](website/experiments.md).
 
 
 ## Documentation

@@ -9,36 +9,26 @@ uv run --no-sync python -m vlmbtom.commands.build_aboody_tasks
 uv run --no-sync python -m vlmbtom.commands.build_baker_tasks
 ```
 
-[开发集划分与留出访问](code/tasks.zh.md)
+[任务与数据](code/tasks.zh.md)
 
 ## 首次运行
 
-转换后以同一模型依次执行。仅运行主模型用 `designs=format_choice`，同时比较两种设计用 `designs=format_choice,quantity_code`。先完成 Wu 1 再运行 Wu 2。
+转换后以同一模型依次执行。每个命令都使用各任务的全部试次，结果写入 `outputs/models/<model>/<task>/`。`run_task` 发送仅 VLM 基线、格式提案和读图请求；`infer_mental_states` 在这些读法上运行组件 4–8。
 
 ```sh
 set -e
-designs=format_choice
 cmd() { module=$1; shift; uv run --no-sync python -m "vlmbtom.commands.$module" "$@"; }
-for task in aboody1 aboody2 baker1; do
-  cmd read_scenes "$task"
-  cmd run_task "$task" --designs "$designs" --send-baseline-requests
-  cmd infer_mental_states "$task"
-done
-for task in wu1 wu2; do
-  cmd run_task "$task" --designs "$designs" --send-baseline-requests
+for task in wu1 wu2 aboody1 aboody2 baker1; do
+  cmd run_task "$task" --send-baseline-requests
   cmd infer_mental_states "$task"
 done
 ```
 
-留出评分前，先完成匹配的开发集直接评分和推断。保留全部开发输出及含状态提案的 SQLite 缓存。留出集图片缓存为空时须允许直接评分发送新的基线请求。
+[消融](code/bayesian-inference.zh.md#ablations)默认关闭。如需加入，给 `run_task` 加 `--ablations rating_agreement`，给 `infer_mental_states` 加 `--ablations equal_mixing rating_agreement fitted_gamma`（可任选其中几项）。开启 `fitted_gamma` 时，γ 在全部试次上逐试次留一拟合。
 
-在 `aboody1`、`aboody2`、`baker1` 上依次给 `read_scenes`、`run_task` 和 `infer_mental_states` 加 `--heldout`，仅运行留出试次。默认使用开发集。结果写入 `outputs/models/<model>/<task>/heldout/`。每次评分都向 `outputs/heldout_runs.jsonl` 追加记录。拟合格式取自同一模型和任务的开发结果，γ 按全部开发试次选择。缺少依据的行在摘要中注明；按价值选择仍逐试次进行。
+固定读图器是单独的命令，模型不使用它们：对 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1` 或 `baker2` 运行 `cmd read_scenes "$task"`。
 
-| 顺序 | 留出命令（沿用开发阶段的 shell、模型与设计） |
-| --- | --- |
-| 1 | `for task in aboody1 aboody2 baker1; do cmd read_scenes "$task" --heldout; done` |
-| 2 | `for task in aboody1 aboody2 baker1; do cmd run_task "$task" --heldout --designs "$designs" --send-baseline-requests; done` |
-| 3 | `for task in aboody1 aboody2 baker1; do cmd infer_mental_states "$task" --heldout; done` |
+试运行时给两个命令相同的 `--trials ID ...`，推断随后读取 `run_task` 为这些试次写入的结果。
 
 ## 已保存的运行文件
 
@@ -48,33 +38,32 @@ done
 | --- | --- |
 | `README.md` | 共享文件夹说明 |
 | `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
-| `heldout_runs.jsonl` | `outputs/heldout_runs.jsonl` |
 | `cache/vlm_replies.sqlite` | `.cache/vlm_replies.sqlite` |
 
 放好回复缓存后，下节的命令可重放运行过程，无需发送请求。
 
 ## 仅缓存重放
 
-准备匹配的任务数据、已保存的读图记录，以及含所选模型和选项所需全部回复的数据库。选择图片基线时须包含两种选项顺序。
+准备匹配的任务数据，以及含所选模型和选项所需全部回复的数据库，包括图片基线的两种选项顺序。每个请求都带客户端的采样设置，因此在其他设置下保存的回复不会被复用。
 
 ```sh
-uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --scenes reader --designs format_choice --cache-only
+uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --cache-only
 uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-only
 ```
 
 ## 输出文件
 
-转换的任务位于 `outputs/tasks/<task>/`。下表以读图运行目录 `outputs/models/<model>/<task>/` 为基准。真值运行使用 `truth_scenes/`。直接评分带 `--trials` 时将全部输出放入 `subsets/<所选试次的哈希值>/`；推断仍读取完整运行的输入，并在其输出目录下单独保存子集。
+转换的任务位于 `outputs/tasks/<task>/`。下表以 `outputs/models/<model>/<task>/` 为基准。`run_task` 带 `--trials` 时将全部输出放入 `subsets/<所选试次的哈希值>/`；推断带 `--trials` 时读取该子集，并在其输出目录下单独保存。
 
-### Aboody 和 Baker 读图器
+### 固定读图器：Aboody 和 Baker
 
 | 路径 | 内容 |
 | --- | --- |
 | `reading/<reader>/<id>.json` | 所选场景及依据。餐厅保存细化证据，省略初始候选。场景为空时，`failure` 保存原因。海盗记录还含网格。 |
 | `reading/accuracy/<reader>.json` | 逐试次与参考场景或独立像素测量的比较。 |
-| `reading/diagnostics.json` | 读图 token 总量、重试次数及缺失选项名。 |
+| `reading/diagnostics.json` | 读图 token 总量、重试次数、缺失选项名，以及 `rejected_readings`：被读图器或任务规则拒绝的试次及原因。 |
 
-### Wu 动画读图器
+### 固定读图器：Wu
 
 | 路径 | 内容 |
 | --- | --- |
@@ -87,39 +76,36 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | --- | --- |
 | `pixel_check.json`, `authored_pixel_check.json` | 各字段的像素一致数及差异记录，作者场景的比较仅适用于 `wu1`。 |
 
-### 量函数比较
-
-| 路径 | 内容 |
-| --- | --- |
-| `representation/quantity_code.json` | 提案集合及逐试次的 `id`、`scene`，并含各候选的 `text`、`data`、`entries`。 |
-
 ### 直接评分程序
 
 | 路径 | 内容 |
 | --- | --- |
 | `texts.json` | 任务指令、问题、可选题组及 Wu 的屏幕措辞。 |
 | `representation/format_choice.json` | 每种格式的读图次数、试次标识、通过的格式与提案尝试。 |
-| `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | 按格式保存逐试次读法、错误、文本及评分，并汇总质量与覆盖率。 |
-| `representation/choice.json` | 双设计及仅格式运行写入本文件，记录拟合胜者与逐试次选择；留出集重复开发胜者；格式选择还保存逐试次价值选择。单设计运行另写 `designs/<design>/choice.json`。 |
-| `ratings.json`, `diagnostics.json`, `summary.md` | 试次标识与预测序列、失败及主客户端用量、比较摘要。单设计运行写在 `designs/<design>/` 下。通用 note 适用于标量评分，分布题的评分为概率。 |
+| `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | 按格式保存逐试次读法的种子、错误、记录和文本（评分一致性消融时另含每份读法的评分），并汇总质量与覆盖率。 |
+| `representation/format_choice_rating_agreement.json` | 仅评分一致性消融。逐试次记录各格式的平均评分、参照及其来源、各格式的有用性、成本和取值，以及所选格式。 |
+| `ratings.json`, `diagnostics.json`, `summary.md` | 试次标识与仅 VLM 序列 `frames/forced_choice`、失败及主客户端用量，以及其评分结果。标量评分沿用被试量表，分布题的评分为概率。 |
 
 ### 心理状态推断
 
 | 路径 | 内容 |
 | --- | --- |
-| `mental_states/{states,likelihoods,choices,sharpness}.json` | 状态提案与先验、读法似然与后验、所选格式及拟合锐度。 |
-| `mental_states/{ratings,direct_thinking,coverage,diagnostics}.json` | 按试次排列的预测、单条思考回答或错误、缺失格式与失败细节。 |
-| `mental_states/summary.md`, `mental_states/summary.json` | 点估计、开发集有限试次–问题对数或留出集总试次数、缺失预测及 Wu 结局分层。 |
+| `mental_states/states.json` | 逐试次列出环境描述、其来源读法、从中略去的名称，以及带先验和答案的状态。 |
+| `mental_states/likelihoods.json` | 逐格式逐试次保存每份读法的关键步骤及其情境、选项和各状态概率、似然与后验，以及该格式的后验和 P(a ∣ R)。 |
+| `mental_states/value.json` | 逐试次逐格式记录 P(a ∣ R)、条目数 C(R)，以及每个 λ 下的价值 V(R)、重新归一化的 exp(V(R)) 和最佳格式。 |
+| `mental_states/{ratings,coverage,diagnostics}.json` | 按试次排列的预测（`frames/forced_choice` 复制自 `run_task`）、各试次缺失的格式及失败细节。 |
+| `mental_states/sharpness.json` | 仅 `fitted_gamma` 消融：按试次列出每一行拟合的 γ。 |
+| `mental_states/summary.md`, `mental_states/summary.json` | 点估计、有限试次–问题对数、缺失预测及 Wu 结局分层。 |
 
 ### 两种评分流程共用的评估程序
 
 | 路径 | 内容 |
 | --- | --- |
-| `references.json` | 与待评估评分同目录，含对齐的试次标识、问题标签、被试均值与常数及可用的 Wu 设计意图标签。 |
-| `metrics.json` | 逐题、分组及合并的 Pearson r、MAE 和试次自助抽样区间，另含明确指定的配对差异。 |
+| `references.json` | 与待评估评分同目录，含对齐的试次标识、问题标签、被试均值与常数。 |
+| `metrics.json` | 逐题、分组的 Pearson r、MAE 和试次自助抽样区间，仅当所有问题量表相同时给出合并结果。 |
 | `split_half.json` | 被试分半一致性、区间、MAE 和校正信度。 |
 
-读图裁图及标注位于 `reading/pictures/<id>/`。直接评分子集仍读取 Aboody/Baker 完整读图文件。单设计运行共用读法、文本及质量记录。每种启用的设计在 `representation/choices/<design>.json` 发布选择及对应评分路径。仅运行量函数时评分选择写入 `designs/quantity_code/`。有效性检查保存覆盖率、评分和中点计数，跳过参考值、指标和分半。量函数均值排除不可用预测。分布题预测为概率。推断即使选择子集或自定义输出也读取完整 reader 输入。留出评分覆盖选项排除图片时，直接摘要可能将首个剩余序列标为图片基线；应按 ratings.json 的键识别。直接思考混合评分键为 `format_choice/all_formats_mixed/direct_thinking`。
+读图裁图及标注位于 `reading/pictures/<id>/`。`run_task` 有效性检查写入提案、读图、质量记录以及按格式统计无有效读图试次数的摘要，跳过基线、参考值、指标和分半。缺失答案在 `ratings.json` 中为 null，同名序列在各文件中含义相同。分布题预测为概率。
 
 ## 命令参数
 
@@ -128,11 +114,10 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | 命令 | 选项和默认值 |
 | --- | --- |
 | `check_api` | 无需任务名，仅支持帮助选项。 |
-| `build_aboody_tasks` | 默认转换两个实验；指定 `--check-pictures` 为 `dev` 或 `all` 时改为核查已转换的蛋场图片。 |
+| `build_aboody_tasks` | 默认转换两个实验；指定 `--check-pictures` 时改为将已转换的每张蛋场图片与其场景核对。 |
 | `build_baker_tasks` | 构建两个任务。内部选项 `--read-mat` 在 data-build 依赖环境内执行转换。 |
-| `read_scenes TASK` | 仅限 Aboody/Baker。`--cache-only` 仅读缓存回复；`--heldout` 指定留出集。 |
-| `run_task TASK` | `--scenes` 默认 reader，可选 truth。`--designs format_choice,quantity_code` 默认两种，也可指定单种。`--cache-only` 仅用已有回复；非重放时 `--send-baseline-requests` 允许新图片基线请求。`--trials ID ...` 选取已知开发试次，默认完整划分。`--validity-only` 要求指定试次且仅用 format_choice。`--heldout` 拒绝上述两个子集选项。 |
-| `run_task --tool-pairs` | 默认对 frames、scene_text 和候选文本进行 forced_choice。可用逗号分隔增减项，如 `--tool-pairs=-frames:forced_choice,+frames+quantity_code:forced_choice`。可指定 quantity_code/seed-0 至 seed-4 及获选设计别名。唯一图文组合是 frames+quantity_code。启用 format_choice 后始终读图并评分。 |
-| `infer_mental_states TASK` | `--methods` 可传 poles、proposed 中一项或多项，默认两项。`--candidates` 可传 positions、grid、scene_graph、predicates、everything，默认全部。`--proposed-candidates` 仅覆盖 proposed 的格式列表。`--cache-only` 仅读缓存。`--trials ID ...` 限定已知开发试次。`--output-dir` 默认为 reader 输出下的 mental_states。`--ratings-file` 默认读取格式选择文件指定的图片评分。`--heldout` 与 trials、output-dir、ratings-file 均互斥。 |
+| `read_scenes TASK` | 固定读图器，与模型无关。可用 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1`、`baker2`。`--cache-only` 仅读缓存回复。 |
+| `run_task TASK` | `--cache-only` 仅用已有回复；非重放时 `--send-baseline-requests` 允许新的仅 VLM 请求。`--trials ID ...` 选取已知试次，默认全部试次。`--validity-only` 要求 `--trials`，仅运行提案与读图。`--ablations rating_agreement` 另对读法评分并保存评分一致性选择。 |
+| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 equal_mixing、rating_agreement、fitted_gamma 中一项或多项，默认不传。`--cache-only` 仅读缓存。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
 
-留出模式仅支持 aboody1、aboody2、baker1。两个评分命令在开发集上均接受六个任务名。
+`run_task` 接受全部六个任务名。

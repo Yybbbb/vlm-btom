@@ -1,49 +1,27 @@
-"""Select nonempty candidates by mean development fit."""
-from math import isfinite
+"""The rating-agreement format choice, an ablation of component 0's value score."""
 from statistics import mean
 
+# Entry cost of the rating-agreement rule, as first set; never tuned.
 ENTRY_COST = 0.01
 
 
-def development_fit(row, observed, questions):
-    scores = []
-    for _, _, tags, scale in questions:
-        span = scale[1] - scale[0] if scale else 1
-        errors = [abs(row[tag] - observed[tag]) / span for tag in tags if isfinite(observed[tag])]
-        if errors:
-            scores.append(1 - mean(errors))
-    return scores
+def rating_agreement_choice(ratings, costs, valid, questions):
+    """Select one trial's format by agreement with the rating from its everything format, minus ENTRY_COST per entry.
 
-
-def subset_fit_omission(trial_ids):
-    """Explain why a named development subset cannot support leave-one-out fitting."""
-    if trial_ids is not None and len(set(trial_ids)) == 1:
-        return "Fit requires at least two development trials."
-    return None
-
-
-def selections(ratings, sizes, observed, questions):
-    samples = {name: [development_fit(row, truth, questions) for row, truth in zip(rows, observed, strict=True)]
-               for name, rows in ratings.items()}
-
-    def rank(excluded=None):
-        candidates = {name: dict(fit=mean(score for i, row in enumerate(rows) if i != excluded for score in row),
-                                 size=sizes[name]) for name, rows in samples.items()}
-        eligible = [name for name in candidates if sizes[name] > 0]
-        if not eligible:
-            raise ValueError("No rated candidate has any entries")
-        winner = min(eligible, key=lambda name: (-candidates[name]["fit"], sizes[name], name))
-        return dict(chosen=winner, candidates=candidates)
-
-    return dict(**rank(), left_out=[rank(i)["chosen"] for i in range(len(observed))])
-
-
-def choice_by_value(ratings, costs, valid, questions):
-    """Select one trial's description by agreement with its full-description rating."""
+    ratings maps each format to its forced-choice answers (mean over its rated readings), costs to its number
+    of entries and valid to whether it has a valid reading. The reference is everything's answers, or, without a
+    valid everything reading, the mean over the valid formats. Per question, closeness is 1 minus the mean
+    absolute difference from the reference divided by the scale's span (1 for a distribution question);
+    usefulness is its mean over the questions and value = usefulness - ENTRY_COST * entries. The highest value
+    wins; ties go to fewer entries, then the name. Missing answers (None) are left out; a format with no question
+    to compare has no value. Return chosen (None without a valued format), reference_source, reference and
+    per format usefulness, cost and value.
+    """
     available = [row for name, row in ratings.items() if valid[name]]
     source = "everything" if valid["everything"] else "mean" if available else None
     reference = ratings["everything"] if source == "everything" else {
-        tag: mean(row[tag] for row in available) for tag in (available[0] if available else ())
+        tag: mean(values) if (values := [row[tag] for row in available if row[tag] is not None]) else None
+        for tag in (available[0] if available else ())
     }
     candidates = {}
     for name, row in ratings.items():
@@ -52,9 +30,12 @@ def choice_by_value(ratings, costs, valid, questions):
             differences = []
             for _, _, tags, scale in questions:
                 span = scale[1] - scale[0] if scale else 1
-                differences.append(mean(abs(row[tag] - reference[tag]) / span for tag in tags))
-            usefulness = 1 - mean(differences)
-            value = usefulness - ENTRY_COST * costs[name]
+                pairs = [(row[tag], reference[tag]) for tag in tags if row[tag] is not None and reference[tag] is not None]
+                if pairs:
+                    differences.append(mean(abs(a - b) / span for a, b in pairs))
+            if differences:
+                usefulness = 1 - mean(differences)
+                value = usefulness - ENTRY_COST * costs[name]
         candidates[name] = dict(usefulness=usefulness, cost=costs[name], value=value)
     eligible = [name for name in candidates if candidates[name]["value"] is not None]
     chosen = min(eligible, key=lambda n: (-candidates[n]["value"], costs[n], n), default=None)

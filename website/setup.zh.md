@@ -18,10 +18,10 @@
 | Wu (`N=1,2`) | `model/grids/experimentN/<number>.txt`, `model/experiments/experimentN/experimentN.json`, `data/experimentN/intention/trials.csv`. `docs/experimentN/intention/`: `instructions/text.js`, `js/{utils,infer-intention}.js`, `js/trial_info.js` (N=2), `trials/<number>/[0-9][0-9].png` | 全部。Wu 直接读取，Wu 2 也读取 Wu 1 的措辞。 |
 | CogGym | `exp{1,2}/{trial.jsonl,instruction.jsonl,human_data_ind.json}` + media_url | 引用的媒体，包括 `exp1/assets/exp1-013.jpg`, `exp2/assets/{exp2-013,exp2-025}.png` |
 | OSF Data | `Experiment 1 Data_Participants.csv`, `Experiment 2 Data_Participants.csv`, `Experiment 1 Data_Main Model.csv`, `Experiment 2 Data_Model.csv` | 仅转换时使用，后两表提供刺激属性。 |
-| BToM/BeliefDesireInference | `code/{expt_familiarization,expt_bel_des_inf1}.m`, `correlation_analysis.m`, `data/{stimuli,human_data}.mat`, `data/rawdata/*.mat`, `data/img/{agent1,agent1_eat,truck_k,truck_l,truck_m}.png` | `data/img/` |
+| BToM/BeliefDesireInference | `code/{expt_familiarization,expt_familiarization_scenario,expt_bel_des_inf1}.m`, `correlation_analysis.m`, `data/{stimuli,human_data}.mat`, `data/rawdata/*.mat`, `data/img/{agent1,agent1_eat,truck_k,truck_l,truck_m}.png` | `data/img/` |
 | BToM/WhatisWhere | `run_btom_train.m`, `run_btom.m`, `run_motionheuristic.R`, `bscv_analysis.m`, `Data/carts.csv` | 仅转换时使用 |
 
-Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两个任务生成 data.json、validation.json 和开发集叠图。Baker 程序先转换校园、再转换餐厅，生成 data.json、刺激图、问题图及核查图。餐厅转换失败时校园文件可能已写入。
+Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两个任务生成 data.json 和 validation.json。Baker 程序先转换校园、再转换餐厅，生成 data.json、刺激图、问题图、熟悉阶段图片，以及 `baker1/checks/visibility.json`，即在每一帧上将绘图程序的可见性判断与独立计算核对的结果。餐厅转换失败时校园文件可能已写入。
 
 在项目根目录的 `.env` 或环境变量中设置以下连接参数，环境变量优先。用 `uv run --no-sync python -m vlmbtom.commands.check_api` 检查连接。
 
@@ -52,9 +52,9 @@ Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两
 | 传输 | 向 `VLM_BASE_URL/chat/completions` POST 含 `model` 和 `messages` 的 JSON。密钥为空时省略 Authorization 请求头。 |
 | 文本与图片 | 支持系统文本及用户内容数组，其中可含文本和一张或多张图片。`image_url.url` 为 base64 数据 URL（PNG、JPEG、GIF、WebP）。回答文本位于 `choices[0].message.content`。 |
 | 图片尺寸（扩展） | 每个图片项携带 `min_pixels = VLM_IMAGE_MIN_TOKENS × 1024`。该下限超过 2,621,440 像素时同时发送相同值的 `max_pixels`。 |
-| 采样 | 接受 `temperature`、整数 `seed`（两者默认均为零）及 `max_tokens`。采样时会调整温度和种子。 |
+| 采样 | 每个请求在顶层接受 `temperature` 0.7、`top_p` 0.8、`top_k` 20、`min_p` 0、`presence_penalty` 1.5 和 `repetition_penalty` 1.0，以及整数 `seed`（默认为零）和 `max_tokens`。采样时只改变种子。已保存的服务 API 笔记没有记载 `top_p`、`top_k`、`min_p`、`presence_penalty` 和 `repetition_penalty`；服务是否接受请求体顶层的这些字段，以及它们是否影响返回的对数概率，均未确认（见 [VLM 客户端](code/client.zh.md)）。 |
 | 思考（扩展） | 每次请求均带顶层 `enable_thinking`（默认 false），有思考预算时还带 `thinking_budget`。 |
 | JSON | 接受 `response_format={"type":"json_object"}`，在回答文本中返回可解析的 JSON。 |
 | 选项评分 | 接受 `max_tokens=1`、`logprobs=true`、`top_logprobs=5`。`choices[0].logprobs.content[0].top_logprobs` 须返回非空列表，每项含 `token` 和 `logprob`。缺失的选项字母会被记录。 |
 
-量函数生成读取 `choices[0].finish_reason`，补全时可使用 `message.reasoning_content`。启用 token 上限时需要数值型 `usage.prompt_tokens` 和 `usage.completion_tokens`。服务模型名也是输出目录名，必须是单个非空路径分量，排除 `.` 和 `..`。连接检查通过表示一次输出上限为八个 token 的请求返回非空文本；图片、JSON、对数概率、用量、目录名及思考和像素设置仍需分别验证。
+启用 token 上限时需要数值型 `usage.prompt_tokens` 和 `usage.completion_tokens`。服务模型名也是输出目录名，必须是单个非空路径分量，排除 `.` 和 `..`。连接检查通过表示一次带采样设置、输出上限为八个 token 的请求返回非空文本；图片、JSON、对数概率、用量、目录名及思考和像素设置仍需分别验证。

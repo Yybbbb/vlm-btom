@@ -1,77 +1,6 @@
-"""Derive object tracks and validate Wu scenes."""
+"""Validate Wu scenes."""
 
-
-def _box_tracks(frames):
-    """Return one track per box across frames, matching displaced boxes nearest first."""
-    tracks = [[box] for box in frames[0]["boxes"]]
-    for positions in frames[1:]:
-        occupied = set(positions["boxes"])
-        if len(occupied) != len(tracks):
-            raise ValueError("the number of boxes changes between frames")
-        moved = [track for track in tracks if track[-1] not in occupied]
-        unmatched = sorted(occupied - {track[-1] for track in tracks})
-        for track in tracks:
-            if track[-1] in occupied:
-                track.append(track[-1])
-        for track in moved:
-            nearest = min(
-                unmatched,
-                key=lambda cell: abs(cell[0] - track[-1][0]) + abs(cell[1] - track[-1][1]),
-            )
-            unmatched.remove(nearest)
-            track.append(nearest)
-
-    return tracks
-
-
-def with_paths(scene: dict) -> dict:
-    """Return scene augmented with box tracks, endpoints and player paths.
-
-    Boxes are followed from frame to frame: a box whose cell is still occupied
-    stayed; the others are matched to the newly occupied cells, nearest first.
-    Raises ValueError if the frames are malformed or the number of boxes changes.
-    """
-    try:
-        frames = [
-            {
-                "red": _cell(positions["red"]),
-                "blue": _cell(positions["blue"]),
-                "boxes": sorted({_cell(box) for box in positions["boxes"]}),
-            }
-            for positions in scene["frames"]
-        ]
-    except (KeyError, TypeError) as error:
-        raise ValueError(f"malformed frames: {error}") from error
-    if not frames:
-        raise ValueError("no frames")
-    tracks = _box_tracks(frames)
-
-    def path(player):
-        """Return consecutive distinct positions for the given player."""
-        cells = [list(frames[0][player])]
-        for positions in frames[1:]:
-            if list(positions[player]) != cells[-1]:
-                cells.append(list(positions[player]))
-        return cells
-
-    return {
-        **scene,
-        "boxes": [{"start": list(track[0]), "end": list(track[-1])} for track in tracks],
-        "box_tracks": [[list(cell) for cell in track] for track in tracks],
-        "red_path": path("red"),
-        "blue_path": path("blue"),
-    }
-
-
-def _cell(cell):
-    """Return cell as an integer coordinate pair or raise ValueError."""
-    if not (
-        isinstance(cell, (list, tuple))
-        and len(cell) == 2
-        and all(isinstance(value, int) for value in cell)
-    ):
-        raise ValueError(f"not a cell: {cell!r}")
-    return (cell[0], cell[1])
+from ...tasks.wu_frames import as_cell
 
 
 def invalid_reason(scene: dict, n_frames: int) -> str | None:
@@ -137,21 +66,21 @@ def canonical(scene: dict) -> dict:
         return {
             "grid": (int(scene["grid"]["width"]), int(scene["grid"]["height"])),
             "walls": sorted(
-                {tuple(sorted((_cell(start), _cell(end)))) for start, end in scene["walls"]}
+                {tuple(sorted((as_cell(start), as_cell(end)))) for start, end in scene["walls"]}
             ),
-            "goal": _cell(scene["goal"]),
-            "boxes": sorted((_cell(box["start"]), _cell(box["end"])) for box in scene["boxes"]),
-            "red_path": [_cell(cell) for cell in scene["red_path"]],
-            "blue_path": [_cell(cell) for cell in scene["blue_path"]],
+            "goal": as_cell(scene["goal"]),
+            "boxes": sorted((as_cell(box["start"]), as_cell(box["end"])) for box in scene["boxes"]),
+            "red_path": [as_cell(cell) for cell in scene["red_path"]],
+            "blue_path": [as_cell(cell) for cell in scene["blue_path"]],
             "frames": [
                 (
-                    _cell(positions["red"]),
-                    _cell(positions["blue"]),
-                    tuple(sorted(_cell(box) for box in positions["boxes"])),
+                    as_cell(positions["red"]),
+                    as_cell(positions["blue"]),
+                    tuple(sorted(as_cell(box) for box in positions["boxes"])),
                 )
                 for positions in scene["frames"]
             ],
-            "box_tracks": [[_cell(cell) for cell in track] for track in scene["box_tracks"]],
+            "box_tracks": [[as_cell(cell) for cell in track] for track in scene["box_tracks"]],
         }
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"malformed scene: {error}") from error

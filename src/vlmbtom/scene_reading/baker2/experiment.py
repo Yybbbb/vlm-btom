@@ -1,4 +1,4 @@
-"""Collect and evaluate path refinements for food-hall development pictures."""
+"""Collect and evaluate path refinements for food-hall pictures."""
 
 from PIL import Image
 
