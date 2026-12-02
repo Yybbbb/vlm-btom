@@ -12,7 +12,10 @@ from ..vlm.client import TransportFailure, join
 THINKING_BUDGET = 8000
 ATTEMPTS = 3
 
-# Completion tokens for the final JSON after thinking, and attempts with one correction.
+# thinking_json sends max_tokens = thinking budget + JSON_HEADROOM, with attempts allowing one correction. On this
+# service max_tokens bounds the reply after thinking, not thinking and reply together: stored thinking replies that
+# stopped at max_tokens have completion tokens = reasoning tokens + max_tokens. The reply therefore has the whole
+# budget + JSON_HEADROOM tokens, not JSON_HEADROOM alone.
 JSON_HEADROOM = 256
 JSON_ATTEMPTS = 2
 MIN_STATES = 2

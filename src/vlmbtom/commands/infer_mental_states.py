@@ -12,9 +12,11 @@ from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
                                         scope_tags)
-from vlmbtom.readouts import bayesian, forced_choice, key_steps, rule_check
+from vlmbtom.readouts import (bayesian, forced_choice, key_steps, picture_agreement, rule_check,
+                               whole_reading_match)
 from vlmbtom.readouts.inputs import stimulus, with_question
-from vlmbtom.readouts.reweighting import behaviour_weighting, check_weightings, mixture_weights, reweighted
+from vlmbtom.readouts.reweighting import (answer_counts, behaviour_weighting, check_weightings, match_weighting,
+                                          mixture_weights, reweighted)
 from vlmbtom.representation.format_choice.proposer import CANDIDATES
 from vlmbtom.representation.format_choice.situation import environment
 from vlmbtom.inference import rating_scale, value_scores
@@ -35,7 +37,7 @@ VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
 # Ablations, off by default: alternatives to component 0's value score (with the row each adds), reading weights in
 # place of the equal ones (each adds every row of the model, recomputed), and fitted gamma.
 FORMAT_CHOICE_ABLATIONS = {"equal_mixing": "all_formats_mixed", "rating_agreement": "chosen_by_rating_agreement"}
-READING_WEIGHT_ABLATIONS = ("rule_check", "behaviour_explanation")
+READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", "behaviour_explanation")
 ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *READING_WEIGHT_ABLATIONS, "fitted_gamma")
 
 
@@ -255,9 +257,10 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
 
     ablations names the ablations to add (ABLATIONS): the rows of an alternative to component 0's value score
     (rating_agreement reads the per-trial choices run_task saved); every row of the model recomputed with other
-    reading weights (rule_check asks for each trial's rules and each reading's answers, behaviour_explanation
-    needs no request); or with fitted_gamma, for every row, gamma fitted leave-one-trial-out over GAMMAS. With
-    trial_ids, read the readings that run_task wrote for the same trial selection.
+    reading weights (rule_check asks for each trial's rules and each reading's answers, picture_agreement asks each
+    reading's claims against the pictures, whole_reading_match asks whether each reading matches the pictures,
+    behaviour_explanation needs no request); or with fitted_gamma, for every row, gamma fitted leave-one-trial-out
+    over GAMMAS. With trial_ids, read the readings that run_task wrote for the same trial selection.
     """
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
@@ -328,13 +331,26 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
             elif chosen not in models:
                 failures.append(dict(kind='rating_agreement_choice_not_inferred', trial=t, candidate=chosen,
                                      reason='the chosen format is not among --candidates'))
-    weightings = {}
+    weightings, checks = {}, {}
+    environments = [trial['environment'] for trial in trials]
+    readings = [{name: representations.get(t, {}).get('readings', {}).get(f'format_choice/{name}', [])
+                 for name in names} for t in ids]
     if 'rule_check' in ablations:
-        readings = [{name: representations.get(t, {}).get('readings', {}).get(f'format_choice/{name}', [])
-                     for name in names} for t in ids]
-        checks = rule_check.check_trials(client, ids, headers, [trial['environment'] for trial in trials], readings,
-                                         pictures, failures)
-        weightings.update(check_weightings('rule_check', rule_check.answer_counts(checks, names)))
+        checks['rule_check'] = rule_check.check_trials(client, ids, headers, environments, readings, pictures,
+                                                       failures)
+        weightings.update(check_weightings('rule_check', answer_counts(checks['rule_check'], names)))
+    if 'picture_agreement' in ablations:
+        records = [{name: representations.get(t, {}).get('records', {}).get(f'format_choice/{name}', [])
+                    for name in names} for t in ids]
+        formats = [{name: representations.get(t, {}).get('formats', {}).get(f'format_choice/{name}')
+                    for name in names} for t in ids]
+        checks['picture_agreement'] = picture_agreement.check_trials(client, ids, headers, stimuli, environments,
+                                                                     records, formats, failures)
+        weightings.update(check_weightings('picture_agreement', answer_counts(checks['picture_agreement'], names)))
+    if 'whole_reading_match' in ablations:
+        checks['whole_reading_match'] = whole_reading_match.check_trials(client, ids, headers, stimuli, environments,
+                                                                         readings, failures)
+        weightings['whole_reading_match'] = match_weighting(checks['whole_reading_match'], names)
     if 'behaviour_explanation' in ablations:
         weightings['behaviour_explanation'] = behaviour_weighting(models)
     fitted = 'fitted_gamma' in ablations
@@ -346,7 +362,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         weighted_values = trial_values(weighted_models, costs, ids)
         grids.update(per_trial_grids(weighted_models, states, weighted_values, ids, coverage, convert,
                                      gammas=gammas, weighting=weighting))
-        weighted[weighting] = dict(weights=mixture_weights(weighted_models), value=weighted_values)
+        weighted[weighting] = dict(weights=mixture_weights(weighted_models, log_weights), value=weighted_values)
     for selection, predictions in grids.items():
         key = f'format_choice/{selection}/{PER_TRIAL_ROW}'
         ratings[key] = predictions[REFERENCE_GAMMA]
@@ -359,8 +375,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
                ('ratings', dict(ids=ids, ratings=ratings))]
     if fitted:
         outputs.append(('sharpness', sharpness))
-    if 'rule_check' in ablations:
-        outputs.append(('rule_check', checks))
+    outputs.extend(checks.items())
     if weighted:
         outputs.append(('reading_weights', weighted))
     for key, value in outputs:

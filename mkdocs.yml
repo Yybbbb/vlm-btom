@@ -50,6 +50,10 @@ plugins:
             Format choice: 表征格式选择
             Bayesian inference: 贝叶斯推断
             Reading weights: 读法权重
+            Weights and rows: 权重与结果行
+            Rule check: 规则检查
+            Picture agreement: 图像一致性
+            Whole-reading match: 整份读法匹配
             Representation: 表征
             Scoring: 评分
             VLM client and configuration: VLM 客户端与配置
@@ -67,7 +71,11 @@ nav:
       - Representation: code/representation.md
       - Format choice: code/format-choice.md
       - Bayesian inference: code/bayesian-inference.md
-      - Reading weights: code/reading-weights.md
+      - Reading weights:
+          - Weights and rows: code/reading-weights.md
+          - Rule check: code/rule-check.md
+          - Picture agreement: code/picture-agreement.md
+          - Whole-reading match: code/whole-reading-match.md
       - Scoring: code/scoring.md
       - VLM client and configuration: code/client.md
   - Proposal: proposal.md

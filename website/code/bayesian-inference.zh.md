@@ -41,16 +41,18 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 | `<format>` | 单一格式的后验。 |
 | `<weighting>/<row>` | 仅消融：以其他读法权重重算的上述某一行（[读法权重](reading-weights.zh.md#rows)）。 |
 
-缺失的部分记入 `diagnostics.json` 并留空，不作填补：`no_environment`（没有关键步骤有效的读法）、`invalid_states`、`invalid_key_steps`、`no_key_steps`（读法中没有主体动作）、`zero_likelihood`、`uncovered_move`（所做动作的字母不在最高对数概率中）、`transport_failure` 和 `missing_step_answers`；规则检查另加 `no_rules` 和 `invalid_rule_check`（[读法权重](reading-weights.zh.md#rule-check)）。`bounded_alternatives` 记录缺失的其他动作取上界的每个答案。没有状态的试次没有预测；没有似然的读法在其格式内失去权重。 `mental_states/summary.md` 对每一行按题和每个主范围给出 n（有限的试次–问题对数）、Pearson r、平均绝对误差及无预测的试次数；`constant` 行显示为 Random (constant)，即项目说明中的分数下限（[评分](scoring.zh.md)）。Wu 另按预测后依最终参考位置划分的红色玩家失败与成功分别报告 r。
+缺失的部分记入 `diagnostics.json` 并留空，不作填补：`no_environment`（没有关键步骤有效的读法）、`invalid_states`、`invalid_key_steps`、`no_key_steps`（读法中没有主体动作）、`zero_likelihood`、`uncovered_move`（所做动作的字母不在最高对数概率中）、`transport_failure` 和 `missing_step_answers`；读法权重检查另加 `no_rules` 和 `invalid_rule_check`（[规则检查](rule-check.zh.md)）、`invalid_picture_agreement`（[图像一致性](picture-agreement.zh.md)）和 `invalid_whole_reading_match`（[整份读法匹配](whole-reading-match.zh.md)）。`bounded_alternatives` 记录缺失的其他动作取上界的每个答案。没有状态的试次没有预测；没有似然的读法在其格式内失去权重。 `mental_states/summary.md` 对每一行按题和每个主范围给出 n（有限的试次–问题对数）、Pearson r、平均绝对误差及无预测的试次数；`constant` 行显示为 Random (constant)，即项目说明中的分数下限（[评分](scoring.zh.md)）。Wu 另按预测后依最终参考位置划分的红色玩家失败与成功分别报告 r。
 
 ## 消融 {#ablations}
 
-每项消融默认关闭，用 `--ablations` 按名称开启。等权混合和评分一致性选择以另一种组合或选取格式的方式替代组件 0 的价值分数；规则检查和按行为加权替代读法的等权（[读法权重](reading-weights.zh.md)）。其结果行与模型的行并列。
+每项消融默认关闭，用 `--ablations` 按名称开启。等权混合和评分一致性选择以另一种组合或选取格式的方式替代组件 0 的价值分数；规则检查、图像一致性、整份读法匹配和按行为加权替代读法的等权（[读法权重](reading-weights.zh.md)）。其结果行与模型的行并列。
 
 | `--ablations` | 命令 | 新增结果行（`…/bayesian_per_trial_key_steps`） | 规则 |
 | --- | --- | --- | --- |
 | `equal_mixing` | `infer_mental_states` | `all_formats_mixed` | 该试次有后验的 F 种格式各占 1/F。没有这样的格式时该试次没有预测。 |
 | `rating_agreement` | 先 `run_task`，再 `infer_mental_states` | `chosen_by_rating_agreement` | [评分一致性选择](format-choice.zh.md#rating-agreement)：依据各格式读法的强迫选择评分，每个试次选一种格式；该行即该格式的后验。没有选中格式或选中格式没有后验的试次没有预测。 |
-| `rule_check` | `infer_mental_states` | 模型每一行另加 `rule_check_by_count_eps_<ε>/<row>` 与 `rule_check_by_share_eps_<ε>/<row>`，ε ∈ {0.5, 0.1, 0.01} | [规则检查](reading-weights.zh.md#rule-check)，组件 2：每个试次一次思考请求写出规则，每份读法一次思考请求对每一步（或唯一的图）逐条回答“yes”或“no”；按个数权重 ε^v，按比例 ε^(v/n)，v 为 n 个回答中“no”的个数。没有回答的读法没有权重。每个试次 1 + 读法数个请求。 |
+| `rule_check` | `infer_mental_states` | 模型每一行另加 `rule_check_by_count_eps_<ε>/<row>` 与 `rule_check_by_share_eps_<ε>/<row>`，ε ∈ {0.5, 0.1, 0.01} | [规则检查](rule-check.zh.md)，组件 2：每个试次一次思考请求写出规则，每份读法一次思考请求对每一步（或唯一的图）逐条回答“yes”或“no”；按个数权重 ε^v，按比例 ε^(v/n)，v 为 n 个回答中“no”的个数。没有回答的读法没有权重。每个试次 1 + 读法数个请求。 |
+| `picture_agreement` | `infer_mental_states` | 模型每一行另加 `picture_agreement_by_count_eps_<ε>/<row>` 与 `picture_agreement_by_share_eps_<ε>/<row>`，ε ∈ {0.5, 0.1, 0.01} | [图像一致性](picture-agreement.zh.md)，组件 3：每份读法一次思考请求，给出该试次的图片，并把读法中每个已确定的取值列为编号断言，逐条回答“yes”或“no”；按个数权重 ε^v，按比例 ε^(v/n)，v 为 n 个回答中“no”的个数。没有回答的读法没有权重。每份读法 1 个请求。 |
+| `whole_reading_match` | `infer_mental_states` | 模型每一行另加 `whole_reading_match/<row>` | [整份读法匹配](whole-reading-match.zh.md)，A/B 检查：给出该试次的图片和整份读法，问“Does the description match the pictures?”，不带思考；w = 两个字母间归一化的 P(Yes)，对两种选项顺序取平均。有字母不在最高对数概率中的读法没有权重。每份读法 2 个请求。 |
 | `behaviour_explanation` | `infer_mental_states` | 模型每一行另加 `behaviour_explanation/<row>` | [权重](reading-weights.zh.md#weights) w ∝ P(a ∣ z)，即该读法在 γ = 1 时的边际似然；不发请求。 |
 | `fitted_gamma` | `infer_mental_states` | 每一行另加 `<row>_fitted_sharpness` | 每份读法内将先验 × (P(a ∣ m, z) ÷ 其最大值)^γ 归一化。对每个被预测的试次，从 γ ∈ {1, 2, 4, 8, 16} 中取在其他试次上平均拟合最好的值：每道题为 1 − 平均绝对误差 ÷ 量表跨度（分布题用概率）。平局取较小的 γ。价值权重仍用 γ = 1。`sharpness.json` 按试次列出每一行的 γ。 |

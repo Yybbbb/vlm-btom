@@ -7,7 +7,7 @@
 
 Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format readings. The inference summary reports point estimates and finite trial–question counts. Bootstrap intervals accompany estimates in `metrics.json`. [Inference inputs](bayesian-inference.md)
 
-## Readouts
+## Readouts {#readouts}
 
 | Module | Entry points | Inputs → outputs |
 | --- | --- | --- |
@@ -15,8 +15,10 @@ Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format 
 | `forced_choice.py` | `choices`, `trial_choices`, `header`, `rate` | Average two option orders to map endpoint choices to a rating. For a distribution, score all options together. `trial_choices` gives a trial's questions as participants saw them: a food-truck trial's own wording, otherwise the task's. |
 | `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | Propose a trial's states and priors from its environment; validate a thinking reply with one correction; Bayes per format; expected answers. |
 | `key_steps.py` | `request_steps`, `rate`, `mixed` | Ask for a reading's key steps, score each state's probability of the moves made from option log-probabilities, and return posteriors and P(a ∣ R), the readings mixed by their weights. |
-| `rule_check.py` | `check_trials`, `answer_counts` | Rule-check ablation (component 2): each trial's rules, each reading's yes/no answers, and v and n per reading. |
-| `reweighting.py` | `check_weightings`, `behaviour_weighting`, `reweighted` | Reading-weight ablations: weights ε^v or ε^(v/n), or P(a ∣ z), renormalized within a format; the formats' models mixed again with them. |
+| `rule_check.py` | `check_trials` | [Rule-check](rule-check.md) ablation (component 2): each trial's rules, each reading's yes/no answers, and v and n per reading. |
+| `picture_agreement.py` | `claims`, `check_trials` | [Picture-agreement](picture-agreement.md) ablation (component 3): each reading's claims, its yes/no answers against the pictures, and v and n per reading. |
+| `whole_reading_match.py` | `check_trials` | [Whole-reading match](whole-reading-match.md) ablation (the A/B check): each reading's P(Yes) that it matches the pictures. |
+| `reweighting.py` | `answer_counts`, `check_weightings`, `match_weighting`, `behaviour_weighting`, `reweighted` | Reading-weight ablations: weights ε^v or ε^(v/n), P(Yes) or P(a ∣ z), renormalized within a format; the formats' models mixed again with them. |
 
 A missing input, a transport failure or an option letter outside the top log probabilities leaves the answer missing (null); it is counted in the diagnostics and left out of scoring.
 

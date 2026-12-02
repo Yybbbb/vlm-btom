@@ -7,8 +7,10 @@ a stated "yes" (the rule is followed) or "no" (broken). A reading that breaks ru
 (reweighting), never read again.
 """
 from ..vlm.client import join, ordered_map
-from .bayesian import THINKING_BUDGET, thinking_json
+from .bayesian import thinking_json
 
+# Thinking tokens for the rules reply and for each reading's check reply.
+RULE_CHECK_THINKING_BUDGET = 8000
 MIN_RULES = 1
 MAX_RULES = 10
 ANSWERS = ("yes", "no")
@@ -101,14 +103,14 @@ def check_prompt(rules, text, pictures):
 
 def request_rules(client, prefix, environment, pictures):
     """Ask for the rules of one trial. Return the rules and an error or None."""
-    return thinking_json(client, rules_prompt(prefix, environment, pictures), ("rules",), THINKING_BUDGET,
+    return thinking_json(client, rules_prompt(prefix, environment, pictures), ("rules",), RULE_CHECK_THINKING_BUDGET,
                          check_rules, "rules")
 
 
 def request_check(client, rules, text, pictures):
     """Ask for one reading's answers to the rules. Return the answers and an error or None."""
     return thinking_json(client, check_prompt(rules, text, pictures), ("answers",) if pictures == 1 else ("steps",),
-                         THINKING_BUDGET, lambda reply: check_answers(reply, rules, pictures), "rule-check")
+                         RULE_CHECK_THINKING_BUDGET, lambda reply: check_answers(reply, rules, pictures), "rule-check")
 
 
 def check_trials(client, ids, headers, environments, readings, pictures, failures):
@@ -152,9 +154,3 @@ def check_trials(client, ids, headers, environments, readings, pictures, failure
                 checked[name].append(dict(answers=answers, error=None, broken=flat.count("no"), answered=len(flat)))
         records.append(dict(id=t, rules=found, error=error, readings=checked))
     return records
-
-
-def answer_counts(records, names):
-    """Return, per format, trial and reading, (v, n) from check_trials records, or None without answers."""
-    return {name: [[None if r["answers"] is None else (r["broken"], r["answered"]) for r in record["readings"][name]]
-                   for record in records] for name in names}

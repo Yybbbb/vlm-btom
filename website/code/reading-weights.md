@@ -1,53 +1,47 @@
 # Reading weights (ablations)
 
-The model gives a format's valid readings equal weight ([components 4–8](bayesian-inference.md#per-trial)). Two ablations, off by default, replace these weights: `infer_mental_states <task> --ablations rule_check behaviour_explanation` (either or both). Each recomputes every row of the model offline from the per-reading records already computed (each reading's P(a ∣ m, z), posterior and P(a ∣ z)); neither sends a key-step or likelihood request.
+The model gives a format's valid readings equal weight ([components 4–8](bayesian-inference.md#per-trial)). Four ablations, off by default, replace these weights: `infer_mental_states <task> --ablations rule_check picture_agreement whole_reading_match behaviour_explanation` (any of them). Each recomputes every row of the model offline from the per-reading records already computed (each reading's P(a ∣ m, z), posterior and P(a ∣ z)); none sends a key-step or likelihood request. The checks' requests are on their own pages: [rule check](rule-check.md), [picture agreement](picture-agreement.md), [whole-reading match](whole-reading-match.md).
 
 ## Weights {#weights}
 
 | Ablation | Weight w of one reading | Weightings (row prefix) |
 | --- | --- | --- |
-| `rule_check` (component 2) | From its [rule check](#rule-check): n stated answers, v of them "no" (a rule broken). By count w = ε^v; by share w = ε^(v/n), and w = 1 when n = 0. | `rule_check_by_count_eps_<ε>` and `rule_check_by_share_eps_<ε>`, ε ∈ {0.5, 0.1, 0.01}: six, all from the same answers |
-| `behaviour_explanation` (the teammate's suggestion) | w ∝ P(a ∣ z) = Σₘ P(m) P(a ∣ m, z), the reading's marginal likelihood at γ = 1 as computed for the model; graded, no ε | `behaviour_explanation` |
+| `rule_check` (component 2) | From its [rule check](rule-check.md): n stated answers, v of them "no" (a rule broken). By count w = ε^v; by share w = ε^(v/n), and w = 1 when n = 0. | `rule_check_by_count_eps_<ε>` and `rule_check_by_share_eps_<ε>`, ε ∈ {0.5, 0.1, 0.01}: six, all from the same answers |
+| `picture_agreement` (component 3) | From its [picture agreement](picture-agreement.md): n claims answered, v of them "no" (the pictures do not show the claim). ε^v or ε^(v/n) as for the rule check. | `picture_agreement_by_count_eps_<ε>` and `picture_agreement_by_share_eps_<ε>`: six |
+| `whole_reading_match` (the A/B check) | w = P(Yes) from its [whole-reading match](whole-reading-match.md): "Yes" normalized over the two letters in each option order, averaged over the two orders; graded, no ε | `whole_reading_match` |
+| `behaviour_explanation` | w ∝ P(a ∣ z) = Σₘ P(m) P(a ∣ m, z), the reading's marginal likelihood at γ = 1 as computed for the model; graded, no ε | `behaviour_explanation` |
 
 | Rule | Detail |
 | --- | --- |
-| Renormalized | Over the format's readings in the trial that have a weight and a posterior. Computed from log w relative to the largest, so that ε^v does not underflow to zero for a few hundred answers. |
-| No result | A reading whose check request or reply failed, or whose trial has no rules, gets no weight in that ablation's rows and is recorded as a failure; it is never given a neutral weight. A format with no reading left has no posterior in those rows. |
-| Breaking rules | Only lowers the reading's weight; the reading is never read again. |
+| Readings checked | Every valid reading of a trial with an environment, also readings without a posterior: their answers are kept for studying the check and change no row. A trial without an environment has no states and no rows; its readings are not checked. |
+| Renormalized | Over the format's readings in the trial that have a weight and a posterior, from log w relative to the largest, so the largest never underflows. A reading far below the largest can still get a weight too small to represent; `reading_weights.json` writes it as 0.0. |
+| No result | A reading whose check request or reply failed (for the rule check also: its trial has no rules) gets no weight in that ablation's rows and is recorded as a failure; it is never given a neutral weight. A format with no reading left has no posterior in those rows. |
+| Failing a check | Only lowers the reading's weight; the reading is never read again. |
 | Recomputed | With the new weights: each format's posterior at every γ, and P(a ∣ R), the weighted mean of P(a ∣ z); then V(R) = log P(a ∣ R) − λ · C(R), its weights and the best format at every λ. |
-
-## Rule check (component 2) {#rule-check}
-
-Runs in `infer_mental_states` once each trial's environment exists, after the likelihood requests. Answers are stated "yes" or "no" after thinking; there is no letter-probability variant.
-
-| Request | Input | Asked for | Valid reply |
-| --- | --- | --- | --- |
-| Rules, one per trial | Instruction text (pictures not shown) and the trial's [environment](bayesian-inference.md#per-trial), the text the states are proposed from | The task's physical rules, each a question answered "yes" when the rule is followed and "no" when it is broken, answerable from a written description. Several pictures: rules every step from one picture to the next must obey, e.g. how far something can move in one step or what nothing can pass through. One picture: rules the picture must obey, e.g. where something can be or what cannot overlap. `{"rules":["..."]}` | 1–10 distinct nonempty texts |
-| Check, one per reading | Text only, no instruction text: the whole reading (each object with its cue, the frame, every entry with its value and definition, as the key-step request shows it; not the situation texts without hindsight) and the numbered rules | Several pictures: every rule for every step from picture t to t + 1, `{"steps":[{"from":0,"to":1,"answers":["..."]}]}`. One picture (egg hunt, pirates): every rule once, `{"answers":["..."]}`. A value given as undetermined breaks no rule. | One item per step, in order, with its `from` and `to`; one answer per rule, exactly `yes` or `no` |
-
-| Setting | Value |
-| --- | --- |
-| Thinking | Both requests: budget 8,000 (the state proposal's), `max_tokens` 8,256 (budget + 256 for the JSON); JSON reply; one correction for an invalid reply, as for the key steps. A transport failure gets no correction. |
-| Requests per trial | 1 + number of readings (at most 1 + 15), each with at most one correction. A trial without an environment gets none. |
-| `mental_states/rule_check.json` | Per trial: the rules, or null with the reason; per format, each reading's answers, v and n, or the reason it has none. |
-| `mental_states/reading_weights.json` | Per weighting: each reading's renormalized weight by format and trial (null: no weight), and each trial's value choices as in `value.json`. |
-| `diagnostics.json` | `no_rules` (trial without an environment, or rules reply invalid after its correction or failed in transport) and `invalid_rule_check` (one reading's check). |
-
-Requests over all trials, 1 + readings per trial, without corrections: at most, with 15 readings per trial; estimated, with the mean readings per trial of the saved runs before 2026-12-01 (older format design).
-
-| Task | Trials | Pictures per trial | Requests, at most | Requests, estimated |
-| --- | --- | --- | --- | --- |
-| `wu1` | 24 | 9–12 | 384 | 375 |
-| `wu2` | 24 | 15–22 | 384 | 371 |
-| `aboody1` | 19 | 1 | 304 | 302 |
-| `aboody2` | 18 | 1 | 288 | 285 |
-| `baker1` | 73 | 2–33 | 1,168 | 1,131 |
-| All | 158 | | 2,528 | 2,464 |
 
 ## Rows {#rows}
 
 | Row (`…/bayesian_per_trial_key_steps`) | Interpretation |
 | --- | --- |
-| `<weighting>/<row>` | Every row of the model (`<format>`, `value_weighted_lambda_<λ>`, `best_by_value_lambda_<λ>`) with that weighting's reading weights, e.g. `rule_check_by_share_eps_0.1/value_weighted_lambda_0`: 17 rows for each of the seven weightings. |
+| `<weighting>/<row>` | Every row of the model (`<format>`, `value_weighted_lambda_<λ>`, `best_by_value_lambda_<λ>`) with that weighting's reading weights, e.g. `picture_agreement_by_share_eps_0.1/value_weighted_lambda_0`: 17 rows for each weighting (14 with every ablation on). |
 
-`coverage.json` lists each weighting's unavailable formats by trial under `<weighting>/bayesian_per_trial_key_steps`; `summary.md` gives trials without prediction for every row. With `fitted_gamma` each of these rows also gets `_fitted_sharpness`.
+| File (`mental_states/`) | Contents |
+| --- | --- |
+| `reading_weights.json` | Per weighting: each reading's renormalized weight by format and trial (null: left out, with no result or no posterior; 0.0: too small to represent), and each trial's value choices as in `value.json`. |
+| `coverage.json` | Each weighting's unavailable formats by trial, under `<weighting>/bayesian_per_trial_key_steps`. |
+| `summary.md` | Trials without prediction for every row. With `fitted_gamma` each of these rows also gets `_fitted_sharpness`. |
+
+## Requests {#requests}
+
+The rule check and picture agreement send thinking requests with a JSON reply and `max_tokens` = budget + 256. On this service `max_tokens` bounds the reply after thinking, not thinking and reply together (stored replies that stopped at `max_tokens` have completion tokens = reasoning + `max_tokens`), so the reply has room for budget + 256 tokens. The whole-reading match is an option question without thinking.
+
+Requests over all trials, without corrections: at most, with 15 readings per trial; estimated, with the mean readings per trial of the saved runs before 2026-12-01 (older format design), every trial having an environment.
+
+| Task | Trials | Pictures per trial | Rule check, 1 + readings per trial: at most / estimated | Picture agreement, 1 per reading | Whole-reading match, 2 per reading |
+| --- | --- | --- | --- | --- | --- |
+| `wu1` | 24 | 9–12 | 384 / 375 | 360 / 351 | 720 / 702 |
+| `wu2` | 24 | 15–22 | 384 / 371 | 360 / 347 | 720 / 694 |
+| `aboody1` | 19 | 1 | 304 / 302 | 285 / 283 | 570 / 566 |
+| `aboody2` | 18 | 1 | 288 / 285 | 270 / 267 | 540 / 534 |
+| `baker1` | 73 | 2–33 | 1,168 / 1,132 | 1,095 / 1,059 | 2,190 / 2,118 |
+| All | 158 | | 2,528 / 2,465 | 2,370 / 2,307 | 4,740 / 4,614 |
