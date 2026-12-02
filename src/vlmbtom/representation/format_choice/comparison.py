@@ -43,6 +43,21 @@ def observed(value):
     return any(map(observed, value)) if isinstance(value, list) and value else value is not None
 
 
+def item_fault(item, kind, entry, candidate):
+    """Return why item (not None) cannot be one item of kind for entry in candidate's frame, or None if it can."""
+    if not valid_item(item, kind, entry):
+        return "invalid_" + kind
+    if kind in ("position", "segment") and "frame" in candidate:
+        frame = candidate["frame"]
+        inclusive = frame["unit"] == "fraction" or entry.get("coordinates", frame.get("coordinates")) == "boundary"
+        for point in item if kind == "segment" else [item]:
+            if any(v < 0 or (v > end if inclusive else v >= end) for v, end in zip(point, frame["extent"], strict=True)):
+                return "outside_extent"
+            if frame["unit"] != "fraction" and any(v != int(v) for v in point):
+                return "non_integer_index"
+    return None
+
+
 def validate(record, candidate, count, diagnostics):
     """Keep well-typed siblings and the actual shape, marking individual bad items unknown."""
     require(isinstance(record, dict), "expected a JSON object of read values")
@@ -74,21 +89,7 @@ def validate(record, candidate, count, diagnostics):
             diagnostics.append(dict(kind="shape_mismatch", entry=name, declared=declared if sequence else "single", returned=actual))
         checked = []
         for i, item in enumerate(values):
-            reason = None
-            if item is None:
-                reason = "reported_null"
-            elif not valid_item(item, kind, entry):
-                reason = "invalid_" + kind
-            elif kind in ("position", "segment") and "frame" in candidate:
-                frame = candidate["frame"]
-                inclusive = frame["unit"] == "fraction" or entry.get("coordinates", frame.get("coordinates")) == "boundary"
-                for point in item if kind == "segment" else [item]:
-                    if any(v < 0 or (v > end if inclusive else v >= end) for v, end in zip(point, frame["extent"], strict=True)):
-                        reason = "outside_extent"
-                    elif frame["unit"] != "fraction" and any(v != int(v) for v in point):
-                        reason = "non_integer_index"
-                    if reason:
-                        break
+            reason = "reported_null" if item is None else item_fault(item, kind, entry, candidate)
             if reason:
                 try:
                     json.dumps(item, allow_nan=False)
@@ -117,6 +118,14 @@ def render(record, candidate, stimulus):
     return "\n".join(lines)
 
 
+def item_hint(entry):
+    """Return the placeholder for one item of entry in a reply template."""
+    kind = entry["item_kind"] if entry["kind"] in SEQUENCES else entry["kind"]
+    if kind == "enum":
+        return "replace with one of " + json.dumps(entry["choices"])
+    return {"number": 0, "boolean": False, "position": [0, 0], "segment": [[0, 0], [0, 0]]}[kind]
+
+
 def reading_request(candidate, count, caption=None, question_picture=False):
     """Build the reading request text for count displayed frames, after the caption that names the pictures.
 
@@ -128,11 +137,7 @@ def reading_request(candidate, count, caption=None, question_picture=False):
     slots = 0
     for entry in entries:
         declared = entry["kind"]
-        kind = entry["item_kind"] if declared in SEQUENCES else declared
-        if kind == "enum":
-            hint = "replace with one of " + json.dumps(entry["choices"])
-        else:
-            hint = {"number": 0, "boolean": False, "position": [0, 0], "segment": [[0, 0], [0, 0]]}[kind]
+        hint = item_hint(entry)
         size = count if declared == "per_picture" else 1
         template[entry["name"]] = [hint] * size if declared in SEQUENCES else hint
         slots += size

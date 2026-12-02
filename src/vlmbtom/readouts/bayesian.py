@@ -123,13 +123,15 @@ def _unique_object(pairs):
     return result
 
 
-def thinking_json(client, prompt, expected, budget, validate, name):
+def thinking_json(client, prompt, expected, budget, validate, name, max_tokens=None):
     """Validate only final JSON, with one cacheable correction for a malformed answer.
 
-    name calls the reply in the correction for a repeated key. Return (value, None) or (None, reason).
-    A transport failure returns its reason without a correction.
+    max_tokens, the reply room after thinking, defaults to budget + JSON_HEADROOM. name calls the reply in the
+    correction for a repeated key. Return (value, None) or (None, reason). A transport failure returns its reason
+    without a correction.
     """
-    params = dict(enable_thinking=True, thinking_budget=budget, max_tokens=budget + JSON_HEADROOM,
+    params = dict(enable_thinking=True, thinking_budget=budget,
+                  max_tokens=budget + JSON_HEADROOM if max_tokens is None else max_tokens,
                   response_format={"type": "json_object"})
     request = prompt
     for attempt in range(JSON_ATTEMPTS):

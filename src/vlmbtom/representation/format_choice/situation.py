@@ -47,6 +47,13 @@ def _entry(entry, value):
     return f"{entry['name']} ({kind}) = {display}{tags}"
 
 
+def is_series(entry, value, pictures):
+    """Return whether an entry's value counts as per picture: recorded per picture or, in a trial of
+    several pictures, a collection with one item per picture."""
+    return entry["kind"] == "per_picture" or (
+        pictures > 1 and entry["kind"] == "collection" and isinstance(value, list) and len(value) == pictures)
+
+
 def _values(record, candidate, revealing, pictures):
     """Yield each kept entry with its whole value and whether it is a series over the pictures.
 
@@ -57,8 +64,7 @@ def _values(record, candidate, revealing, pictures):
         if entry["name"] in revealing:
             continue
         value = record[entry["name"]]
-        series = entry["kind"] == "per_picture" or (
-            pictures > 1 and entry["kind"] == "collection" and isinstance(value, list) and len(value) == pictures)
+        series = is_series(entry, value, pictures)
         if series or ("actor" not in entry and entry.get("item_kind", entry["kind"]) in GEOMETRY):
             yield entry, value, series
 

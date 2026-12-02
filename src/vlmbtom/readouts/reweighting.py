@@ -1,12 +1,12 @@
 """Reading weights of the ablations of components 2-3, replacing the model's equal weights offline.
 
-A check whose answers are stated yes/no (the rule check, picture agreement) gives a reading n answers, v of them
-"no". Its weight is epsilon ** v by count, or epsilon ** (v / n) by share (1 when n = 0), at every epsilon in
-EPSILONS. The whole-reading match gives a reading its P(Yes); behaviour weighting its P(a | z), the marginal
-likelihood at gamma = 1. A reading without a result has no weight in that ablation's rows; it is never given a
-neutral one. Weights are kept as logarithms, since 0.01 ** v underflows to zero for a few hundred answers, and
-renormalized over a format's readings in the trial from their differences to the largest, which therefore never
-underflows; a reading far below the largest can still get weight 0.0, too small to represent.
+A check whose answers are stated yes/no (the rule check, picture agreement, the structured predictive check) gives a
+reading n answers, v of them "no". Its weight is epsilon ** v by count, or epsilon ** (v / n) by share (1 when
+n = 0), at every epsilon in EPSILONS. The whole-reading match gives a reading its P(Yes); behaviour weighting its
+P(a | z), the marginal likelihood at gamma = 1. A reading without a result has no weight in that ablation's rows;
+it is never given a neutral one. Weights are kept as logarithms, since 0.01 ** v underflows to zero for a few
+hundred answers, and renormalized over a format's readings in the trial from their differences to the largest,
+which therefore never underflows; a reading far below the largest can still get weight 0.0, too small to represent.
 """
 import math
 
@@ -19,8 +19,8 @@ COUNTINGS = ("by_count", "by_share")
 
 def answer_counts(records, names):
     """Return, per format, trial and reading, (v, n) from the records of a check with stated answers, or None for a
-    reading without answers."""
-    return {name: [[None if r["answers"] is None else (r["broken"], r["answered"]) for r in record["readings"][name]]
+    reading without a result (v is None)."""
+    return {name: [[None if r["broken"] is None else (r["broken"], r["answered"]) for r in record["readings"][name]]
                    for record in records] for name in names}
 
 

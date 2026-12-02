@@ -1,6 +1,6 @@
 # 整份读法匹配（A/B 检查）
 
-消融 `whole_reading_match`（[读法权重](reading-weights.zh.md#weights)）。在 `infer_mental_states` 中、似然请求之后运行（在其他已开启的检查之后）。每份读法一道选项题，不带思考。
+消融 `whole_reading_match`（[读法权重](reading-weights.zh.md#weights)）。在 `infer_mental_states` 中、似然请求之后运行（在已开启的规则检查和图像一致性之后、预测检查之前）。每份读法一道选项题，不带思考。
 
 | 请求 | 输入（按顺序） | 问题 | 回答 |
 | --- | --- | --- | --- |

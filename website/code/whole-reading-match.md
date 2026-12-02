@@ -1,6 +1,6 @@
 # Whole-reading match (the A/B check)
 
-Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)). Runs in `infer_mental_states` after the likelihood requests (and after the other checks that are on). One option question per reading, thinking off.
+Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)). Runs in `infer_mental_states` after the likelihood requests (after the rule check and picture agreement and before the predictive checks, when they are on). One option question per reading, thinking off.
 
 | Request | Input, in order | Question | Answer |
 | --- | --- | --- | --- |

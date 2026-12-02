@@ -36,7 +36,7 @@ def _shown(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def _items(entry, value):
+def recorded_items(entry, value):
     """Return the items of a value recorded as several items (as comparison.validate keeps them), else None."""
     if entry["kind"] not in SEQUENCES or not isinstance(value, list):
         return None
@@ -54,7 +54,7 @@ def claims(record, candidate, pictures):
     found, named = [], []
     for entry in candidate["entries"]:
         name, value = entry["name"], record[entry["name"]]
-        items = _items(entry, value)
+        items = recorded_items(entry, value)
         if items is None:
             texts = [] if value is None else [f"{name} is {_shown(value)}."]
         elif entry["kind"] == "per_picture" and len(items) == pictures:
@@ -68,7 +68,7 @@ def claims(record, candidate, pictures):
     return found, named
 
 
-def _context(candidate, named):
+def format_context(candidate, named):
     """Return the objects with their recognition cues, the coordinate frame with its description, and the entries
     named with their definitions."""
     lines = ["Objects:", *(f"{obj['name']}: {obj['recognition']}" for obj in candidate.get("objects", []))]
@@ -87,7 +87,7 @@ def agreement_prompt(prefix, shown, candidate, listed, named):
     """Return the picture-agreement request: the instruction text prefix, the pictures of shown (inputs.Stimulus)
     with their caption, what the claims need, and the numbered claims listed (from the entries named)."""
     numbered = "\n".join(f"{number}. {claim}" for number, claim in enumerate(listed, 1))
-    return join(prefix, shown.parts, shown.caption + TASK.format(context=_context(candidate, named), claims=numbered))
+    return join(prefix, shown.parts, shown.caption + TASK.format(context=format_context(candidate, named), claims=numbered))
 
 
 def check_answers(reply, count):

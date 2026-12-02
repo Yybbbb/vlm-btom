@@ -13,7 +13,7 @@ from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
                                         scope_tags)
 from vlmbtom.readouts import (bayesian, forced_choice, key_steps, picture_agreement, rule_check,
-                               whole_reading_match)
+                               structured_predictive_check, whole_reading_match)
 from vlmbtom.readouts.inputs import stimulus, with_question
 from vlmbtom.readouts.reweighting import (answer_counts, behaviour_weighting, check_weightings, match_weighting,
                                           mixture_weights, reweighted)
@@ -37,7 +37,8 @@ VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
 # Ablations, off by default: alternatives to component 0's value score (with the row each adds), reading weights in
 # place of the equal ones (each adds every row of the model, recomputed), and fitted gamma.
 FORMAT_CHOICE_ABLATIONS = {"equal_mixing": "all_formats_mixed", "rating_agreement": "chosen_by_rating_agreement"}
-READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", "behaviour_explanation")
+READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", *structured_predictive_check.CHECKS,
+                            "behaviour_explanation")
 ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *READING_WEIGHT_ABLATIONS, "fitted_gamma")
 
 
@@ -258,9 +259,11 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     ablations names the ablations to add (ABLATIONS): the rows of an alternative to component 0's value score
     (rating_agreement reads the per-trial choices run_task saved); every row of the model recomputed with other
     reading weights (rule_check asks for each trial's rules and each reading's answers, picture_agreement asks each
-    reading's claims against the pictures, whole_reading_match asks whether each reading matches the pictures,
-    behaviour_explanation needs no request); or with fitted_gamma, for every row, gamma fitted leave-one-trial-out
-    over GAMMAS. With trial_ids, read the readings that run_task wrote for the same trial selection.
+    reading's claims against the pictures, whole_reading_match asks whether each reading matches the pictures, the
+    structured predictive checks ask each reading's predicted values per step or rolled forward and whether the
+    pictures show them, behaviour_explanation needs no request); or with fitted_gamma, for every row, gamma fitted
+    leave-one-trial-out over GAMMAS. With trial_ids, read the readings that run_task wrote for the same trial
+    selection. The predictive checks are refused for a task with a trial of one picture.
     """
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
@@ -276,6 +279,10 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         if missing or not trials:
             raise ValueError(f"Unknown trial IDs: {sorted(missing)}")
         data = dict(data, trials=trials)
+    predictive = [check for check in structured_predictive_check.CHECKS if check in ablations]
+    if predictive and any(len(trial['images']) < 2 for trial in data['trials']):
+        raise ValueError(f"The predictive check ({', '.join(predictive)}) does not apply to {task}: it needs trials "
+                         "of several pictures")
     queries = data['queries']
     # These requests are parts of the model: the instruction text without its pictures.
     prefix = instruction_header(data, config.introduction, with_pictures=False)
@@ -335,15 +342,15 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     environments = [trial['environment'] for trial in trials]
     readings = [{name: representations.get(t, {}).get('readings', {}).get(f'format_choice/{name}', [])
                  for name in names} for t in ids]
+    records = [{name: representations.get(t, {}).get('records', {}).get(f'format_choice/{name}', [])
+                for name in names} for t in ids]
+    formats = [{name: representations.get(t, {}).get('formats', {}).get(f'format_choice/{name}')
+                for name in names} for t in ids]
     if 'rule_check' in ablations:
         checks['rule_check'] = rule_check.check_trials(client, ids, headers, environments, readings, pictures,
                                                        failures)
         weightings.update(check_weightings('rule_check', answer_counts(checks['rule_check'], names)))
     if 'picture_agreement' in ablations:
-        records = [{name: representations.get(t, {}).get('records', {}).get(f'format_choice/{name}', [])
-                    for name in names} for t in ids]
-        formats = [{name: representations.get(t, {}).get('formats', {}).get(f'format_choice/{name}')
-                    for name in names} for t in ids]
         checks['picture_agreement'] = picture_agreement.check_trials(client, ids, headers, stimuli, environments,
                                                                      records, formats, failures)
         weightings.update(check_weightings('picture_agreement', answer_counts(checks['picture_agreement'], names)))
@@ -351,6 +358,11 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         checks['whole_reading_match'] = whole_reading_match.check_trials(client, ids, headers, stimuli, environments,
                                                                          readings, failures)
         weightings['whole_reading_match'] = match_weighting(checks['whole_reading_match'], names)
+    for check in predictive:
+        checks[check] = structured_predictive_check.check_trials(client, check, ids, headers, stimuli, environments,
+                                                                 records, formats, config.representation.STIMULUS,
+                                                                 failures)
+        weightings.update(check_weightings(check, answer_counts(checks[check], names)))
     if 'behaviour_explanation' in ablations:
         weightings['behaviour_explanation'] = behaviour_weighting(models)
     fitted = 'fitted_gamma' in ablations

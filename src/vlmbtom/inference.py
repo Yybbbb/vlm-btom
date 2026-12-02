@@ -1,6 +1,10 @@
 """Bayesian updates, weighted mixtures and response-scale conversions."""
 import numpy as np
 
+# A predicted answer is an expected scale answer, so it can land a rounding error below the scale minimum: a
+# distribution weight (answer minus minimum) below zero by no more than this, in scale units, counts as zero.
+ROUNDING_TOLERANCE = 1e-9
+
 
 def normalize(p) -> np.ndarray:
     """Return nonnegative weights divided by their positive sum."""
@@ -31,7 +35,10 @@ def mixture(posteriors, weights) -> np.ndarray:
 
 
 def rating_scale(answers, questions, queries):
-    """Convert mixed scale answers for distribution questions to unit mass."""
+    """Convert mixed scale answers for distribution questions to unit mass.
+
+    A weight below zero by at most ROUNDING_TOLERANCE counts as zero; a larger negative weight raises ValueError.
+    """
     if answers is None:
         return None
     result = answers.copy()
@@ -42,6 +49,7 @@ def rating_scale(answers, questions, queries):
                 result.update(dict.fromkeys(tags))
                 continue
             weights = [answers[tag] - minima[tag] for tag in tags]
+            weights = [0.0 if -ROUNDING_TOLERANCE <= weight < 0 else weight for weight in weights]
             if sum(weights) <= 0:
                 return None
             result.update(zip(tags, normalize(weights).tolist(), strict=True))

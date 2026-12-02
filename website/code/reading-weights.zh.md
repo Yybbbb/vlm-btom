@@ -1,6 +1,6 @@
 # 读法权重（消融）
 
-模型对同一格式的有效读法等权（[组件 4–8](bayesian-inference.zh.md#per-trial)）。四项消融默认关闭，用来替换这些权重：`infer_mental_states <task> --ablations rule_check picture_agreement whole_reading_match behaviour_explanation`（可任选几项）。每项都依据已算出的逐读法记录（每份读法的 P(a ∣ m, z)、后验和 P(a ∣ z)）离线重算模型的每一行，不发关键步骤或似然请求。各项检查的请求见各自页面：[规则检查](rule-check.zh.md)、[图像一致性](picture-agreement.zh.md)、[整份读法匹配](whole-reading-match.zh.md)。
+模型对同一格式的有效读法等权（[组件 4–8](bayesian-inference.zh.md#per-trial)）。六项消融默认关闭，用来替换这些权重：`infer_mental_states <task> --ablations rule_check picture_agreement whole_reading_match structured_predictive_check_per_step structured_predictive_check_rolled_forward behaviour_explanation`（可任选几项；寻蛋和海盗任务拒绝两项预测检查）。每项都依据已算出的逐读法记录（每份读法的 P(a ∣ m, z)、后验和 P(a ∣ z)）离线重算模型的每一行，不发关键步骤或似然请求。各项检查的请求见各自页面：[规则检查](rule-check.zh.md)、[图像一致性](picture-agreement.zh.md)、[整份读法匹配](whole-reading-match.zh.md)、[预测检查](predictive-check.zh.md)。
 
 ## 权重 {#weights}
 
@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `rule_check`（组件 2） | 取自其[规则检查](rule-check.zh.md)：共 n 个明确回答，其中 v 个为“no”（违反某条规则）。按个数 w = ε^v；按比例 w = ε^(v/n)，n = 0 时 w = 1。 | `rule_check_by_count_eps_<ε>` 与 `rule_check_by_share_eps_<ε>`，ε ∈ {0.5, 0.1, 0.01}：共六种，都来自同一组回答 |
 | `picture_agreement`（组件 3） | 取自其[图像一致性](picture-agreement.zh.md)检查：共回答 n 条断言，其中 v 条为“no”（图中看不出该断言）。ε^v 或 ε^(v/n)，与规则检查相同。 | `picture_agreement_by_count_eps_<ε>` 与 `picture_agreement_by_share_eps_<ε>`：共六种 |
+| `structured_predictive_check_per_step`、`structured_predictive_check_rolled_forward`（组件 3） | 取自其[预测检查](predictive-check.zh.md)：共回答 n 个预测值，其中 v 个为“no”（图中看不出该预测），逐步模式对各步求和。ε^v 或 ε^(v/n)，与规则检查相同。 | `<ablation>_by_count_eps_<ε>` 与 `<ablation>_by_share_eps_<ε>`：各六种 |
 | `whole_reading_match`（A/B 检查） | w = P(Yes)，取自其[整份读法匹配](whole-reading-match.zh.md)：每种选项顺序内在两个字母间归一化“Yes”，再对两种顺序取平均；连续取值，不用 ε | `whole_reading_match` |
 | `behaviour_explanation` | w ∝ P(a ∣ z) = Σₘ P(m) P(a ∣ m, z)，即模型在 γ = 1 时算出的该读法边际似然；连续取值，不用 ε | `behaviour_explanation` |
 
@@ -15,7 +16,7 @@
 | --- | --- |
 | 检查哪些读法 | 有环境的试次中的每份有效读法，包括没有后验的读法：其回答保留下来用于研究检查本身，不改变任何结果行。没有环境的试次没有状态也没有结果行，其读法不做检查。 |
 | 重新归一化 | 在该试次中该格式既有权重又有后验的读法之间进行，按 log w 相对其最大值计算，因此最大者不会下溢。远低于最大者的读法仍可能得到小到无法表示的权重；`reading_weights.json` 将其记为 0.0。 |
-| 没有结果 | 检查请求或回复失败的读法（规则检查另有：所在试次没有规则）在该消融的行中没有权重，并记为失败；绝不给中性权重。没有剩余读法的格式在这些行中没有后验。 |
+| 没有结果 | 检查请求或回复失败的读法（规则检查另有：所在试次没有规则；预测检查另有：读法中没有不带 `actor` 的逐图记录条目或每图一项的集合，或其格式没有带 `actor` 的条目）在该消融的行中没有权重，并记为失败；绝不给中性权重。没有剩余读法的格式在这些行中没有后验。 |
 | 未通过检查 | 只降低该读法的权重，不重新读图。 |
 | 重算内容 | 用新权重重算：每个 γ 下各格式的后验，以及 P(a ∣ R)（P(a ∣ z) 的加权平均）；再在每个 λ 下重算 V(R) = log P(a ∣ R) − λ · C(R)、其权重和最佳格式。 |
 
@@ -23,7 +24,7 @@
 
 | 结果行（`…/bayesian_per_trial_key_steps`） | 含义 |
 | --- | --- |
-| `<weighting>/<row>` | 用该权重方案的读法权重重算模型的每一行（`<format>`、`value_weighted_lambda_<λ>`、`best_by_value_lambda_<λ>`），例如 `picture_agreement_by_share_eps_0.1/value_weighted_lambda_0`：每种权重方案 17 行（全部消融开启时共 14 种方案）。 |
+| `<weighting>/<row>` | 用该权重方案的读法权重重算模型的每一行（`<format>`、`value_weighted_lambda_<λ>`、`best_by_value_lambda_<λ>`），例如 `picture_agreement_by_share_eps_0.1/value_weighted_lambda_0`：每种权重方案 17 行（全部消融开启时共 26 种方案；寻蛋和海盗任务拒绝预测检查，至多 14 种）。 |
 
 | 文件（`mental_states/`） | 内容 |
 | --- | --- |
@@ -33,15 +34,15 @@
 
 ## 请求 {#requests}
 
-规则检查和图像一致性检查发送思考请求，回复为 JSON，`max_tokens` = 预算 + 256。在本服务上，`max_tokens` 限制的是思考之后的回复，而不是思考与回复之和（因达到 `max_tokens` 而停止的已存回复，其补全 token 数 = 推理 token 数 + `max_tokens`），因此回复可用预算 + 256 个 token。整份读法匹配是不带思考的选项题。
+规则检查、图像一致性检查和预测检查的比较请求发送思考请求，回复为 JSON，`max_tokens` = 预算 + 256；预测检查的预测请求发送 `max_tokens` 12,000（[设置](predictive-check.zh.md#settings)）。在本服务上，`max_tokens` 限制的是思考之后的回复，而不是思考与回复之和（因达到 `max_tokens` 而停止的已存回复，其补全 token 数 = 推理 token 数 + `max_tokens`），因此回复可用预算 + 256 个 token（预测请求为 12,000）。整份读法匹配是不带思考的选项题。
 
-全部试次的请求数，不含纠正：至多数按每个试次 15 份读法计；估计数按 2026-12-01 之前保存的运行中每个试次的平均读法数计（较早的格式设计），并假定每个试次都有环境。
+全部试次的请求数，不含纠正：至多数按每个试次 15 份读法计；估计数按 2026-12-01 之前保存的运行中每个试次的平均读法数计（较早的格式设计），并假定每个试次都有环境（预测检查另假定每份读法都可检查、每一步都有断言）。预测检查的输入 token 和每个试次的请求数见[请求数与输入 token](predictive-check.zh.md#cost)。
 
-| 任务 | 试次 | 每个试次的图片数 | 规则检查，每个试次 1 + 读法数：至多 / 估计 | 图像一致性，每份读法 1 个 | 整份读法匹配，每份读法 2 个 |
-| --- | --- | --- | --- | --- | --- |
-| `wu1` | 24 | 9–12 | 384 / 375 | 360 / 351 | 720 / 702 |
-| `wu2` | 24 | 15–22 | 384 / 371 | 360 / 347 | 720 / 694 |
-| `aboody1` | 19 | 1 | 304 / 302 | 285 / 283 | 570 / 566 |
-| `aboody2` | 18 | 1 | 288 / 285 | 270 / 267 | 540 / 534 |
-| `baker1` | 73 | 2–33 | 1,168 / 1,132 | 1,095 / 1,059 | 2,190 / 2,118 |
-| 合计 | 158 | | 2,528 / 2,465 | 2,370 / 2,307 | 4,740 / 4,614 |
+| 任务 | 试次 | 每个试次的图片数 | 规则检查，每个试次 1 + 读法数：至多 / 估计 | 图像一致性，每份读法 1 个 | 整份读法匹配，每份读法 2 个 | 逐步预测检查，每步每份读法 2 个 | 整体前推预测检查，每份读法 2 个 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `wu1` | 24 | 9–12 | 384 / 375 | 360 / 351 | 720 / 702 | 7,140 / 6,962 | 720 / 702 |
+| `wu2` | 24 | 15–22 | 384 / 371 | 360 / 347 | 720 / 694 | 14,130 / 13,620 | 720 / 694 |
+| `aboody1` | 19 | 1 | 304 / 302 | 285 / 283 | 570 / 566 | 拒绝 | 拒绝 |
+| `aboody2` | 18 | 1 | 288 / 285 | 270 / 267 | 540 / 534 | 拒绝 | 拒绝 |
+| `baker1` | 73 | 2–33 | 1,168 / 1,132 | 1,095 / 1,059 | 2,190 / 2,118 | 28,080 / 27,157 | 2,190 / 2,118 |
+| 合计 | 158 | | 2,528 / 2,465 | 2,370 / 2,307 | 4,740 / 4,614 | 49,350 / 47,739 | 3,630 / 3,514 |

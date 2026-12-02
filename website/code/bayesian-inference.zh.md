@@ -25,7 +25,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 | 6c · 似然 | 每个状态 × 关键步骤 × 读法一个纯文本选项问题：指导语文字（不含图片）、情境、“Assume this is true: ‹状态›”、“Which of these is the next move of ‹主体›?” 及按任务顺序列出的可行动作。关闭思考，输出一个 token，两种循环顺序取平均。P(a ∣ m, z) 为各关键步骤所做动作概率之积。服务返回概率最高的五个 token。其他可行动作的字母缺失时，取返回的第五高概率（其上界），记为 `bounded_alternatives`，该读法保留。所做动作的字母在任一顺序中缺失，或请求传输失败时，该读法没有似然。 |
 | 7 · 后验 | 每份读法内将先验 × P(a ∣ m, z) 归一化。同一格式的读法等权混合。 |
 | 0 · 价值 | V(R) = log P(a ∣ R) − λ · C(R)。P(a ∣ R) 为该格式各读法在 γ = 1 时 Σₘ P(m) P(a ∣ m, z) 的平均；C(R) 为该格式的条目数。λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}，全部报告。组件 6 的未决问题：P(a ∣ R) 是 VLM 为每份读法分别选出的各关键步骤概率之积，因此无论格式质量如何，V(R) 都可能偏向其读法列出较少步骤或较少其他可行动作的格式。 |
-| 8 · 评分 | 对每个 λ，按 exp(V(R)) 在可用格式间重新归一化后加权各格式的后验，或取 V(R) 最高格式的后验。每道题的预测评分为该后验下的期望量表答案。分布题先减去量表最小值，再除以题组总和。餐车题的偏好保持 1–7，三个信念之和为一。 |
+| 8 · 评分 | 对每个 λ，按 exp(V(R)) 在可用格式间重新归一化后加权各格式的后验，或取 V(R) 最高格式的后验。每道题的预测评分为该后验下的期望量表答案。分布题先减去量表最小值（低于零不超过 10⁻⁹ 的差值是舍入误差，记为零），再除以题组总和。餐车题的偏好保持 1–7，三个信念之和为一。 |
 
 | 任务 | 主体 | 图中可见的行为 | 每步可选动作（取自指导语） | 关键步骤 |
 | --- | --- | --- | --- | --- |
@@ -41,11 +41,11 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 | `<format>` | 单一格式的后验。 |
 | `<weighting>/<row>` | 仅消融：以其他读法权重重算的上述某一行（[读法权重](reading-weights.zh.md#rows)）。 |
 
-缺失的部分记入 `diagnostics.json` 并留空，不作填补：`no_environment`（没有关键步骤有效的读法）、`invalid_states`、`invalid_key_steps`、`no_key_steps`（读法中没有主体动作）、`zero_likelihood`、`uncovered_move`（所做动作的字母不在最高对数概率中）、`transport_failure` 和 `missing_step_answers`；读法权重检查另加 `no_rules` 和 `invalid_rule_check`（[规则检查](rule-check.zh.md)）、`invalid_picture_agreement`（[图像一致性](picture-agreement.zh.md)）和 `invalid_whole_reading_match`（[整份读法匹配](whole-reading-match.zh.md)）。`bounded_alternatives` 记录缺失的其他动作取上界的每个答案。没有状态的试次没有预测；没有似然的读法在其格式内失去权重。 `mental_states/summary.md` 对每一行按题和每个主范围给出 n（有限的试次–问题对数）、Pearson r、平均绝对误差及无预测的试次数；`constant` 行显示为 Random (constant)，即项目说明中的分数下限（[评分](scoring.zh.md)）。Wu 另按预测后依最终参考位置划分的红色玩家失败与成功分别报告 r。
+缺失的部分记入 `diagnostics.json` 并留空，不作填补：`no_environment`（没有关键步骤有效的读法）、`invalid_states`、`invalid_key_steps`、`no_key_steps`（读法中没有主体动作）、`zero_likelihood`、`uncovered_move`（所做动作的字母不在最高对数概率中）、`transport_failure` 和 `missing_step_answers`；读法权重检查另加 `no_rules` 和 `invalid_rule_check`（[规则检查](rule-check.zh.md)）、`invalid_picture_agreement`（[图像一致性](picture-agreement.zh.md)）、`invalid_whole_reading_match`（[整份读法匹配](whole-reading-match.zh.md)），以及 `invalid_structured_predictive_check_per_step` 和 `invalid_structured_predictive_check_rolled_forward`（[预测检查](predictive-check.zh.md)）。`bounded_alternatives` 记录缺失的其他动作取上界的每个答案。没有状态的试次没有预测；没有似然的读法在其格式内失去权重。 `mental_states/summary.md` 对每一行按题和每个主范围给出 n（有限的试次–问题对数）、Pearson r、平均绝对误差及无预测的试次数；`constant` 行显示为 Random (constant)，即项目说明中的分数下限（[评分](scoring.zh.md)）。Wu 另按预测后依最终参考位置划分的红色玩家失败与成功分别报告 r。
 
 ## 消融 {#ablations}
 
-每项消融默认关闭，用 `--ablations` 按名称开启。等权混合和评分一致性选择以另一种组合或选取格式的方式替代组件 0 的价值分数；规则检查、图像一致性、整份读法匹配和按行为加权替代读法的等权（[读法权重](reading-weights.zh.md)）。其结果行与模型的行并列。
+每项消融默认关闭，用 `--ablations` 按名称开启。等权混合和评分一致性选择以另一种组合或选取格式的方式替代组件 0 的价值分数；规则检查、图像一致性、整份读法匹配、两项预测检查和按行为加权替代读法的等权（[读法权重](reading-weights.zh.md)）。其结果行与模型的行并列。
 
 | `--ablations` | 命令 | 新增结果行（`…/bayesian_per_trial_key_steps`） | 规则 |
 | --- | --- | --- | --- |
@@ -54,5 +54,6 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 | `rule_check` | `infer_mental_states` | 模型每一行另加 `rule_check_by_count_eps_<ε>/<row>` 与 `rule_check_by_share_eps_<ε>/<row>`，ε ∈ {0.5, 0.1, 0.01} | [规则检查](rule-check.zh.md)，组件 2：每个试次一次思考请求写出规则，每份读法一次思考请求对每一步（或唯一的图）逐条回答“yes”或“no”；按个数权重 ε^v，按比例 ε^(v/n)，v 为 n 个回答中“no”的个数。没有回答的读法没有权重。每个试次 1 + 读法数个请求。 |
 | `picture_agreement` | `infer_mental_states` | 模型每一行另加 `picture_agreement_by_count_eps_<ε>/<row>` 与 `picture_agreement_by_share_eps_<ε>/<row>`，ε ∈ {0.5, 0.1, 0.01} | [图像一致性](picture-agreement.zh.md)，组件 3：每份读法一次思考请求，给出该试次的图片，并把读法中每个已确定的取值列为编号断言，逐条回答“yes”或“no”；按个数权重 ε^v，按比例 ε^(v/n)，v 为 n 个回答中“no”的个数。没有回答的读法没有权重。每份读法 1 个请求。 |
 | `whole_reading_match` | `infer_mental_states` | 模型每一行另加 `whole_reading_match/<row>` | [整份读法匹配](whole-reading-match.zh.md)，A/B 检查：给出该试次的图片和整份读法，问“Does the description match the pictures?”，不带思考；w = 两个字母间归一化的 P(Yes)，对两种选项顺序取平均。有字母不在最高对数概率中的读法没有权重。每份读法 2 个请求。 |
+| `structured_predictive_check_per_step`、`structured_predictive_check_rolled_forward` | `infer_mental_states` | 模型每一行另加 `<ablation>_by_count_eps_<ε>/<row>` 与 `<ablation>_by_share_eps_<ε>/<row>`，ε ∈ {0.5, 0.1, 0.01} | [预测检查](predictive-check.zh.md)，组件 3：依据读法的状态和主体的动作，一次纯文本思考请求按读法的格式预测不带 `actor` 的逐图记录条目和每图一项的集合；一次思考请求对照图片逐个判断预测值，回答“yes”或“no”。逐步模式：每一步 t → t + 1 只看图 t + 1，v 和 n 对各步求和；整体前推模式：从图 0 一次预测之后所有图。按个数权重 ε^v，按比例 ε^(v/n)。没有回答的读法没有权重。逐步模式每步每份读法 2 个请求；整体前推每份读法 2 个。寻蛋和海盗任务（只有一张图）拒绝此项。 |
 | `behaviour_explanation` | `infer_mental_states` | 模型每一行另加 `behaviour_explanation/<row>` | [权重](reading-weights.zh.md#weights) w ∝ P(a ∣ z)，即该读法在 γ = 1 时的边际似然；不发请求。 |
 | `fitted_gamma` | `infer_mental_states` | 每一行另加 `<row>_fitted_sharpness` | 每份读法内将先验 × (P(a ∣ m, z) ÷ 其最大值)^γ 归一化。对每个被预测的试次，从 γ ∈ {1, 2, 4, 8, 16} 中取在其他试次上平均拟合最好的值：每道题为 1 − 平均绝对误差 ÷ 量表跨度（分布题用概率）。平局取较小的 γ。价值权重仍用 γ = 1。`sharpness.json` 按试次列出每一行的 γ。 |
