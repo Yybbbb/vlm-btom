@@ -43,10 +43,17 @@ Identical requests to the same model ID can share a cached reply across endpoint
 
 ## Request failures
 
-| Error | Interpretation |
+| Error | Handling |
 | --- | --- |
-| `ConnectionError` | Check connectivity and the configured endpoint. |
-| `TransportFailure` | Every one of three attempts timed out after `VLM_TIMEOUT_S` or the service aborted JSON generation (HTTP 400 with `Model output became abnormal while generating a JSON response`). The same request is sent each time. The cache records the failure, so a cache-only replay raises it again. The caller counts the item as missing and never shows the failure to the model as a fault. |
-| `RuntimeError` on HTTP rejection | HTTP 429 triggers up to three retries after 1, 2 and 4 seconds. Other rejections fail immediately. The error reports the status and response detail with the key redacted. |
+| Timeout after `VLM_TIMEOUT_S` | Transport attempt, sent again at once |
+| HTTP 400 with `Model output became abnormal while generating a JSON response` (the service aborted JSON generation) | Transport attempt, sent again at once |
+| HTTP 500, 502, 503 or 504 | Transport attempt, sent again after a wait |
+| Connection dropped while sending or reading, an error body included: `ssl.SSLError` except a failed certificate check, `ConnectionResetError`, `BrokenPipeError`, `http.client.RemoteDisconnected` or `http.client.IncompleteRead`, raised directly or as a `URLError` reason | Transport attempt, sent again after a wait |
+| HTTP 429 | Up to three retries after 1, 2 and 4 seconds, then `RuntimeError`: the command stops |
+| Any other HTTP status | `RuntimeError` with the status and the response detail, key redacted: the command stops |
+| Any other `URLError` reason (connection refused, name resolution, a failed certificate check) | `ConnectionError` "VLM server not reachable": the command stops. Check connectivity and the configured endpoint. |
+| Any other network error raised directly, such as `ConnectionAbortedError` or `http.client.BadStatusLine` | Raised with its own type: the command stops |
+
+Transport attempts send the same request, `TRANSPORT_ATTEMPTS` (3) in all, whatever their mix. A wait is 1 second after the first failed attempt and 2 seconds after the second. When all three fail, the client raises `TransportFailure`, whose reason names each failure, such as `HTTP 500 from the service` or `connection dropped (SSLError)`, and holds no HTTP detail, key, service URL or host. The cache records the failure, so a cache-only replay raises it again. The caller counts the item as missing and never shows the failure to the model as a fault.
 
 Frame preflight collects missing orders before stopping. Direct diagnostics exclude printed live_tokens and separate baseline-client counters. cached_tokens counts server-reported cached input, including replayed usage. A live run sends a request with a recorded transport failure again; a reply it receives then takes precedence on replay.

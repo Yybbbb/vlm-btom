@@ -64,4 +64,4 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 | Aboody | Egg crops 448 × 448 with half-cell padding, minimum component 12 pixels. Pirate object fill threshold 0.07. |
 | Baker | Campus crops add a third-cell margin and enlarge 3×. Tracking requires half the patch pixels to match. Hall refinement allows 16 expansions. |
 | Scoring | Bootstrap and split-half seed 0, interval percentiles 2.5 and 97.5. |
-| Transport | A timed-out or service-aborted request is sent again unchanged, three attempts in all; then the item is missing and counted. |
+| Transport | A request that timed out, was aborted by the service, got HTTP 500, 502, 503 or 504, or lost its connection is sent again unchanged, three attempts in all; the last two kinds first wait 1 s after the first failed attempt, 2 s after the second. Then the item is missing and counted. Any other HTTP status (429 after its retries) or an unreachable server stops the command. |

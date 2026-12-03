@@ -1,8 +1,10 @@
 """Cached access to VLM chat completions."""
 import base64
+import http.client
 from io import BytesIO
 import json
 import math
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from weakref import WeakValueDictionary
 from threading import Lock, BoundedSemaphore, local
@@ -28,10 +30,18 @@ LETTER_ONLY = "Reply with only the letter of your answer and nothing else."
 
 # Allow three retries with one, two and four seconds of backoff.
 RATE_LIMIT_RETRIES = 3
-# A timed-out or service-aborted request is sent again unchanged this many times in all.
+# A request that timed out, was aborted by the service, met a server error or lost its connection is sent again
+# unchanged, this many attempts in all. A server error or dropped connection first waits 1 s after the first failed
+# attempt, 2 s after the second.
 TRANSPORT_ATTEMPTS = 3
 # The service's HTTP 400 detail when it aborts generating a JSON reply.
 JSON_GENERATION_REJECTION = "Model output became abnormal while generating a JSON response"
+# HTTP statuses of a server error.
+SERVER_ERROR_STATUSES = (500, 502, 503, 504)
+# A connection dropped while sending the request or reading the reply, raised directly or as a URLError reason;
+# ssl.SSLError counts except a failed certificate check.
+DROPPED_CONNECTION_ERRORS = (ssl.SSLError, ConnectionResetError, BrokenPipeError,
+                             http.client.RemoteDisconnected, http.client.IncompleteRead)
 TRANSPORT_FAILURE_PREFIX = "transport-failure/"
 # Convert the configured image token minimum into a pixel bound.
 PIXELS_PER_TOKEN = 32**2
@@ -218,12 +228,21 @@ def option_orders(items, rotations):
     return [items[offset:] + items[:offset] for offset in range(count)]
 
 
+def _wait_before_resend(failed_attempts: int) -> None:
+    """Wait 1 s after the first failed attempt and 2 s after the second; nothing after the last attempt."""
+    if failed_attempts < TRANSPORT_ATTEMPTS:
+        time.sleep(2 ** (failed_attempts - 1))
+
+
 class MissingCachedRequest(RuntimeError):
     """A cache-only lookup has no response for the request body."""
 
 
 class TransportFailure(RuntimeError):
-    """A request timed out or the service aborted it on every attempt; the cache records it for replays."""
+    """A request timed out, was aborted by the service, met a server error or lost its connection on every attempt.
+
+    The cache records it for replays.
+    """
 
 
 class OptionScoringError(RuntimeError):
@@ -292,10 +311,14 @@ class VLMClient:
     def _request(self, path: str, body: dict, *, retries=RATE_LIMIT_RETRIES) -> dict:
         """POST body to path and return a decoded completion with choices and usage.
 
-        Send the same body again after a timeout or a service abort of JSON generation, up to
-        TRANSPORT_ATTEMPTS in all, then raise TransportFailure. Raise RuntimeError for other
-        HTTP rejections (rate limits after their retries), ConnectionError for network failure
-        and ValueError for malformed JSON.
+        Send the same body again, up to TRANSPORT_ATTEMPTS in all, after a timeout, a service abort
+        of JSON generation, a server error (HTTP 500, 502, 503 or 504) or a connection dropped while
+        sending or reading; a server error or dropped connection first waits 1 s after the first
+        failed attempt and 2 s after the second. When every attempt fails, raise TransportFailure
+        naming each failure. Raise RuntimeError for other HTTP rejections (rate limits after their
+        retries), ConnectionError "VLM server not reachable" for any other URLError reason (a failed
+        certificate check included) and ValueError for malformed JSON. Any other network error
+        raised directly, such as ConnectionAbortedError, keeps its own type.
         """
         headers = {"Content-Type": "application/json"}
         if self.settings.api_key:
@@ -312,8 +335,18 @@ class VLMClient:
                 with urllib.request.urlopen(req, timeout=self.settings.timeout_s) as reply:
                     return json.load(reply)
             except urllib.error.HTTPError as error:
-                with error:
-                    detail = error.read().decode("utf-8", errors="replace")
+                if error.code in SERVER_ERROR_STATUSES:
+                    error.close()
+                    failures.append(f"HTTP {error.code} from the service")
+                    _wait_before_resend(len(failures))
+                    continue
+                try:
+                    with error:
+                        detail = error.read().decode("utf-8", errors="replace")
+                except DROPPED_CONNECTION_ERRORS as dropped:
+                    failures.append(f"connection dropped ({type(dropped).__name__})")
+                    _wait_before_resend(len(failures))
+                    continue
                 if self.settings.api_key:
                     detail = detail.replace(self.settings.api_key, "[redacted]")
                 if error.code == 400 and JSON_GENERATION_REJECTION in detail:
@@ -325,11 +358,15 @@ class VLMClient:
                     self.stats.rate_limit_retries += 1
                 time.sleep(2**limited)
                 limited += 1
-            except (TimeoutError, urllib.error.URLError) as error:
-                if isinstance(error, TimeoutError) or isinstance(error.reason, TimeoutError):
+            except (TimeoutError, urllib.error.URLError, *DROPPED_CONNECTION_ERRORS) as error:
+                cause = error.reason if isinstance(error, urllib.error.URLError) else error
+                if isinstance(cause, TimeoutError):
                     failures.append(f"timed out after {self.settings.timeout_s:g} seconds (VLM_TIMEOUT_S)")
                     continue
-                raise ConnectionError("VLM server not reachable") from None
+                if not isinstance(cause, DROPPED_CONNECTION_ERRORS) or isinstance(cause, ssl.SSLCertVerificationError):
+                    raise ConnectionError("VLM server not reachable") from None
+                failures.append(f"connection dropped ({type(cause).__name__})")
+                _wait_before_resend(len(failures))
         raise TransportFailure(f"request failed {TRANSPORT_ATTEMPTS} times: " + "; ".join(failures))
 
     @property
@@ -347,9 +384,9 @@ class VLMClient:
         """Return the decoded completion for messages and request overrides params.
 
         Raises ConnectionError for an unreachable server, TransportFailure when every attempt
-        timed out or was aborted by the service, RuntimeError for HTTP rejection or cache-only
-        miss, ValueError for invalid JSON, TypeError for unserializable parameters and
-        sqlite3.Error on cache failure.
+        timed out, was aborted by the service, met a server error or lost its connection,
+        RuntimeError for other HTTP rejection or cache-only miss, ValueError for invalid JSON,
+        TypeError for unserializable parameters and sqlite3.Error on cache failure.
 
         Every request carries SAMPLING_PARAMETERS; params that set one of them raise ValueError.
         For repeated samples pass a distinct seed per sample: the seed is part of the cache key,

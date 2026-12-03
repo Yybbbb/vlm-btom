@@ -43,10 +43,17 @@
 
 ## 请求失败
 
-| 异常 | 含义 |
+| 错误 | 处理 |
 | --- | --- |
-| `ConnectionError` | 无法连接，请检查网络和接口地址。 |
-| `TransportFailure` | 三次尝试都超过 `VLM_TIMEOUT_S`，或服务中止了 JSON 生成（HTTP 400 含 `Model output became abnormal while generating a JSON response`）。每次发送相同的请求。缓存记录该失败，仅缓存重放会重现。调用方将该项记为缺失并计数，不会作为错误反馈给模型。 |
-| HTTP 请求被拒时的 `RuntimeError` | 收到 HTTP 429 后最多重试三次，分别等待 1、2、4 秒。其他拒绝响应立即报错。错误信息含状态码与响应详情，其中的密钥会被遮盖。 |
+| 超过 `VLM_TIMEOUT_S` | 传输尝试，立即重发 |
+| HTTP 400 含 `Model output became abnormal while generating a JSON response`（服务中止了 JSON 生成） | 传输尝试，立即重发 |
+| HTTP 500、502、503 或 504 | 传输尝试，等待后重发 |
+| 发送或读取（含错误响应体）时连接中断：`ssl.SSLError`（证书验证失败除外）、`ConnectionResetError`、`BrokenPipeError`、`http.client.RemoteDisconnected` 或 `http.client.IncompleteRead`，直接抛出或作为 `URLError` 的原因 | 传输尝试，等待后重发 |
+| HTTP 429 | 最多重试三次，分别等待 1、2、4 秒，之后 `RuntimeError`：命令停止 |
+| 其他 HTTP 状态码 | `RuntimeError`，含状态码与响应详情，其中的密钥会被遮盖：命令停止 |
+| 其他 `URLError` 原因（连接被拒、域名解析失败、证书验证失败） | `ConnectionError`“VLM server not reachable”：命令停止。请检查网络和接口地址。 |
+| 其他直接抛出的网络错误，如 `ConnectionAbortedError` 或 `http.client.BadStatusLine` | 以原类型抛出：命令停止 |
+
+传输尝试每次发送相同的请求，不论失败种类如何组合，共 `TRANSPORT_ATTEMPTS`（3）次。需要等待时，第一次失败后等待 1 秒，第二次失败后等待 2 秒。三次都失败时，客户端抛出 `TransportFailure`，其原因逐次写明失败种类，如 `HTTP 500 from the service` 或 `connection dropped (SSLError)`，不含 HTTP 响应详情、密钥、服务地址或主机名。缓存记录该失败，仅缓存重放会重现。调用方将该项记为缺失并计数，不会作为错误反馈给模型。
 
 图片基线预检汇总缺失顺序后停止。直接诊断不含打印的 live_tokens 或独立基线客户端计数。cached_tokens 是服务端报告的缓存输入，包括重放的用量。实时运行会重新发送已记录传输失败的请求；若得到回复，重放时以回复为准。
