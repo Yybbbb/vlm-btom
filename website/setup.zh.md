@@ -36,6 +36,7 @@ Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两
 | `VLM_TIMEOUT_S` | `900` | 每次 HTTP 尝试的超时秒数 |
 | `VLM_CONCURRENCY` | `8` | 每个客户端的并发请求上限（至少 1） |
 | `VLM_IMAGE_MIN_TOKENS` | `1024` | 每张图的最低 token 数（64 至 16,384） |
+| `VLM_THINKING` | `0` | 全局思考开关，`0` 或 `1`。凡是自己没有设置 `enable_thinking` 的请求都跟随它（读选项概率的请求始终不开；开思考的消融自行设置）。设为 `1` 时结果写入 `outputs/models/<model>-thinking/`。 |
 | `WU_REPO` | `data/external/counterfactual_agents` | Wu 数据仓库目录 |
 | `FORMAT_CHOICE_PROMPT_TOKEN_LIMIT` | 未设置 | 格式选择客户端新请求的累计输入 token 上限 |
 | `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | 未设置 | 独立的累计输出 token 上限 |

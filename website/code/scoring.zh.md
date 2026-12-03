@@ -14,7 +14,9 @@
 | `inputs.py` | `stimulus`, `with_question`, `measure_inputs` | 为试次的全部帧（Frame 0、…）和答题图片（Question picture）加标签并配图注；文本放在答题图片之后。格式提案和读图使用相同的图片。每个试次的输入按该试次的问题评分。 |
 | `forced_choice.py` | `choices`, `trial_choices`, `header`, `rate` | 对两种选项顺序取平均，将端点选择换算为评分；分布题一次给所有选项评分。`trial_choices` 给出被试所见的试次问题：餐车试次用其自身措辞，其余用任务级问题。 |
 | `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | 依据试次环境提出状态与先验；校验思考回复，可纠正一次（未指定时回复空间为预算 + 256）；按格式做贝叶斯更新；求期望答案。 |
-| `key_steps.py` | `request_steps`, `rate`, `mixed` | 请求读法中的关键步骤，用选项对数概率给出各状态下所做动作的概率，返回按读法权重混合的后验与 P(a ∣ R)。 |
+| `mental_states.py` | `prepare`, `probability_scores` | 每个任务一次的组件 4–5 和状态分数（变量和档位、枚举状态、读选项概率的先验、三次平均的状态分数、顺序检查），并存档；状态分数的对照。 |
+| `likelihood.py` | `rate`, `rate_verbal`, `mixed` | 组件 6：每个状态、每份读法的 P(Yes)；五级等级对照；返回按读法权重混合的后验与 P(a ∣ R)。 |
+| `key_steps.py` | `trial_environments` | 规则检查所用的环境，取自各读法的关键步骤（仅 `rule_check`）。 |
 | `rule_check.py` | `check_trials` | [规则检查](rule-check.zh.md)消融（组件 2）：每个试次的规则、每份读法的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `picture_agreement.py` | `claims`, `check_trials` | [图像一致性](picture-agreement.zh.md)消融（组件 3）：每份读法的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `whole_reading_match.py` | `check_trials` | [整份读法匹配](whole-reading-match.zh.md)消融（A/B 检查）：每份读法与图片相符的 P(Yes)。 |

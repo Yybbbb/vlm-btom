@@ -38,22 +38,22 @@
 | `rule_check_and_<check>_by_share_eps_<ε>` | `rule_check_by_share_eps_<ε>` 与 `<check>_by_share_eps_<ε>` |
 | `rule_check_by_count_eps_<ε>_and_whole_reading_match`、`rule_check_by_share_eps_<ε>_and_whole_reading_match` | 该规则检查权重方案与 `whole_reading_match` |
 
-| 开启的消融 | 权重方案 | 结果行（每种 17 行） |
+| 开启的消融 | 权重方案 | 结果行（每种方案 6 行，开启 `value_score` 时 18 行；开启 `fitted_gamma` 时每行另有 `_fitted_gamma` 版本） |
 | --- | --- | --- |
-| 全部读法权重消融，`wu1`、`wu2`、`baker1` | 单项 38 种（规则检查 6、图像一致性 6、整份读法匹配 1、四项预测检查 24、行为加权 1）与组合 36 种（图像一致性、整份读法匹配和四项预测检查各 6）：共 74 种 | 1,258（开启 `fitted_gamma` 时 2,516） |
-| 寻蛋和海盗任务接受的全部读法权重消融 | 单项 14 种与组合 12 种：共 26 种 | 442（开启 `fitted_gamma` 时 884） |
+| 全部读法权重消融，`wu1`、`wu2`、`baker1` | 单项 38 种（规则检查 6、图像一致性 6、整份读法匹配 1、四项预测检查 24、行为加权 1）与组合 36 种（图像一致性、整份读法匹配和四项预测检查各 6）：共 74 种 | 444，含 `_fitted_gamma` 共 888（开启 `value_score` 时 2,664） |
+| 寻蛋和海盗任务接受的全部读法权重消融 | 单项 14 种与组合 12 种：共 26 种 | 156，含 `_fitted_gamma` 共 312（开启 `value_score` 时 936） |
 
 ## 结果行 {#rows}
 
-| 结果行（`…/bayesian_per_trial_key_steps`） | 含义 |
+| 结果行（`…/bayesian`） | 含义 |
 | --- | --- |
-| `<weighting>/<row>` | 用该权重方案的读法权重重算模型的每一行（`<format>`、`value_weighted_lambda_<λ>`、`best_by_value_lambda_<λ>`），例如 `picture_agreement_by_share_eps_0.1/value_weighted_lambda_0`：每种权重方案 17 行（全部消融开启时共 74 种方案；寻蛋和海盗任务拒绝预测检查，至多 26 种；见[组合](#combinations)）。 |
+| `<weighting>/<row>` | 用该权重方案的读法权重重算模型的每一行（`all_formats_mixed`、`<format>`，开启 `value_score` 时另含价值行），例如 `picture_agreement_by_share_eps_0.1/all_formats_mixed`：每种权重方案 6 行（开启 `value_score` 时 18 行）（全部消融开启时共 74 种方案；寻蛋和海盗任务拒绝预测检查，至多 26 种；见[组合](#combinations)）。 |
 
 | 文件（`mental_states/`） | 内容 |
 | --- | --- |
 | `reading_weights.json` | 逐权重方案：按格式和试次列出每份读法重新归一化后的权重（null 表示被排除：没有结果或没有后验；0.0 表示小到无法表示），以及每个试次的价值选择（同 `value.json`）。 |
-| `coverage.json` | 在 `<weighting>/bayesian_per_trial_key_steps` 下按试次列出各权重方案不可用的格式。 |
-| `summary.md` | 每一行无预测的试次数。开启 `fitted_gamma` 时，这些行也各另加 `_fitted_sharpness`。 |
+| `coverage.json` | 在 `<weighting>/bayesian` 下按试次列出各权重方案不可用的格式。 |
+| `summary.md` | 每一行无预测的试次数；开启 `fitted_gamma` 时每一行另有其 `_fitted_gamma` 版本。 |
 
 ## 请求 {#requests}
 
