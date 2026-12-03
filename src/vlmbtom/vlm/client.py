@@ -1,7 +1,9 @@
 """Cached access to VLM chat completions."""
 import base64
+import http.client
 from io import BytesIO
 import json
+import ssl
 import math
 from concurrent.futures import ThreadPoolExecutor
 from weakref import WeakValueDictionary
@@ -26,20 +28,47 @@ from ..config import ROOT, Settings, load_settings
 LETTER_ONLY = "Reply with only the letter of your answer and nothing else."
 
 
-# Allow three retries with one, two and four seconds of backoff.
-RATE_LIMIT_RETRIES = 3
-# A timed-out or service-aborted request is sent again unchanged this many times in all.
+# Retry a rate-limited request six times with 1, 2, 4, 8, 16 and 32 seconds of backoff (63 s in all): Bailian's
+# per-account limits usually recover within a minute.
+RATE_LIMIT_RETRIES = 6
+# A timed-out, service-aborted or dropped request is sent again unchanged this many times in all.
 TRANSPORT_ATTEMPTS = 3
+# A connection that broke mid-request (a TLS record error, a reset, a truncated reply) is sent again, as a timeout is;
+# a certificate failure or a refused connection is not transient and stops the run.
+DROPPED_CONNECTION = (ssl.SSLError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                      http.client.HTTPException)
+DROPPED_RETRY_DELAY_S = 1
+# A server-side failure (e.g. HTTP 500 "Inference engine abort") is sent again like a timeout, after a short pause.
+SERVER_ERRORS = (500, 502, 503, 504)
+SERVER_ERROR_DELAY_S = 2
 # The service's HTTP 400 detail when it aborts generating a JSON reply.
 JSON_GENERATION_REJECTION = "Model output became abnormal while generating a JSON response"
 TRANSPORT_FAILURE_PREFIX = "transport-failure/"
 # Convert the configured image token minimum into a pixel bound.
 PIXELS_PER_TOKEN = 32**2
 TOP_LOGPROBS = 5
-# The owner's sampling settings (2026-12-01), sent with every request under these field names; no call changes them.
+# The owner's sampling settings, sent with every request under these field names; no call changes them. They follow
+# the global switch VLM_THINKING, not each request's own thinking: with the switch off every request uses
+# SAMPLING_PARAMETERS (Qwen's non-thinking recommendation, 2026-12-01), with it on every request uses
+# THINKING_SAMPLING_PARAMETERS (Qwen3.8's thinking recommendation, 2026-12-03). So a request that always thinks in a
+# switch-off run (an ablation) keeps the switch-off settings.
 SAMPLING_PARAMETERS = dict(temperature=0.7, top_p=0.8, top_k=20, min_p=0, presence_penalty=1.5, repetition_penalty=1.0)
+THINKING_SAMPLING_PARAMETERS = dict(temperature=1.0, top_p=0.95, top_k=20, min_p=0, presence_penalty=0.0,
+                                    repetition_penalty=1.0)
 DEFAULT_SEED = 0
+
+
+def sampling_parameters(thinking_switch):
+    """Return the sampling parameters of a run with the global thinking switch on (True) or off."""
+    return THINKING_SAMPLING_PARAMETERS if thinking_switch else SAMPLING_PARAMETERS
+
+# Thinking follows the global switch VLM_THINKING (Settings.thinking) on every request that does not set
+# enable_thinking itself. With thinking on, a request's thinking_budget (or DEFAULT_THINKING_BUDGET) is sent; with
+# thinking off no budget is sent, so the body is the same as a request that never named one.
 DEFAULT_THINKING = False
+# The budget of every main-model request with the switch on (components 0, 1, 4, 5, the state scores and 6); loose
+# for the thinking pilot (2026-12-03), to be set from the measured use.
+DEFAULT_THINKING_BUDGET = 16000
 JSON_OUTPUT_TOKENS = 1024
 MIN_OPTIONS = 2
 MAX_OPTIONS = 20
@@ -292,10 +321,10 @@ class VLMClient:
     def _request(self, path: str, body: dict, *, retries=RATE_LIMIT_RETRIES) -> dict:
         """POST body to path and return a decoded completion with choices and usage.
 
-        Send the same body again after a timeout or a service abort of JSON generation, up to
-        TRANSPORT_ATTEMPTS in all, then raise TransportFailure. Raise RuntimeError for other
-        HTTP rejections (rate limits after their retries), ConnectionError for network failure
-        and ValueError for malformed JSON.
+        Send the same body again after a timeout, a service abort of JSON generation or a dropped
+        connection (DROPPED_CONNECTION), up to TRANSPORT_ATTEMPTS in all, then raise TransportFailure.
+        Raise RuntimeError for other HTTP rejections (rate limits after their retries), ConnectionError
+        for network failure (unreachable, refused, certificate) and ValueError for malformed JSON.
         """
         headers = {"Content-Type": "application/json"}
         if self.settings.api_key:
@@ -319,15 +348,24 @@ class VLMClient:
                 if error.code == 400 and JSON_GENERATION_REJECTION in detail:
                     failures.append("service aborted JSON generation")
                     continue
+                if error.code in SERVER_ERRORS:
+                    failures.append(f"server error HTTP {error.code}")
+                    time.sleep(SERVER_ERROR_DELAY_S)
+                    continue
                 if error.code != 429 or limited == retries:
                     raise RuntimeError(f"VLM server returned HTTP {error.code}: {detail}") from None
                 with self._lock:
                     self.stats.rate_limit_retries += 1
                 time.sleep(2**limited)
                 limited += 1
-            except (TimeoutError, urllib.error.URLError) as error:
-                if isinstance(error, TimeoutError) or isinstance(error.reason, TimeoutError):
+            except (TimeoutError, urllib.error.URLError, *DROPPED_CONNECTION) as error:
+                if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
                     failures.append(f"timed out after {self.settings.timeout_s:g} seconds (VLM_TIMEOUT_S)")
+                    continue
+                cause = error.reason if isinstance(error, urllib.error.URLError) else error
+                if isinstance(cause, DROPPED_CONNECTION) and not isinstance(cause, ssl.SSLCertVerificationError):
+                    failures.append(f"connection dropped ({type(cause).__name__})")
+                    time.sleep(DROPPED_RETRY_DELAY_S)
                     continue
                 raise ConnectionError("VLM server not reachable") from None
         raise TransportFailure(f"request failed {TRANSPORT_ATTEMPTS} times: " + "; ".join(failures))
@@ -351,11 +389,15 @@ class VLMClient:
         miss, ValueError for invalid JSON, TypeError for unserializable parameters and
         sqlite3.Error on cache failure.
 
-        Every request carries SAMPLING_PARAMETERS; params that set one of them raise ValueError.
+        Every request carries the run's sampling parameters (sampling_parameters(); SAMPLING_PARAMETERS or, with the
+        global switch on, THINKING_SAMPLING_PARAMETERS); params that set one of them raise ValueError.
+        enable_thinking defaults to the global switch (Settings.thinking); thinking_budget is sent only
+        when thinking is on (default DEFAULT_THINKING_BUDGET).
         For repeated samples pass a distinct seed per sample: the seed is part of the cache key,
         so each sample is cached separately.
         """
-        fixed = sorted(SAMPLING_PARAMETERS.keys() & params.keys())
+        sampling = sampling_parameters(self.settings.thinking)
+        fixed = sorted(sampling.keys() & params.keys())
         if fixed:
             raise ValueError(f"sampling parameters are the same for every request: {', '.join(fixed)}")
         pixels = self.settings.image_min_tokens * PIXELS_PER_TOKEN
@@ -369,7 +411,12 @@ class VLMClient:
                 content = [dict(part, **size)
                            if part.get("type") == "image_url" else part for part in content]
             sized.append(dict(message, content=content))
-        body = dict(model=self.model_id, messages=sized, **SAMPLING_PARAMETERS, seed=DEFAULT_SEED, enable_thinking=DEFAULT_THINKING)
+        params = dict(params)
+        thinking = params.pop("enable_thinking", self.settings.thinking)
+        budget = params.pop("thinking_budget", DEFAULT_THINKING_BUDGET)
+        body = dict(model=self.model_id, messages=sized, **sampling, seed=DEFAULT_SEED, enable_thinking=thinking)
+        if thinking:
+            body["thinking_budget"] = budget
         body.update(params)
         key = request_key(self.model_id, body)
         with self._lock:
@@ -458,6 +505,9 @@ class VLMClient:
         Raises ValueError for option counts outside 2–20, OptionScoringError for absent
         alternatives or zero option mass, and the transport, cache and image errors documented
         in chat and image_part.
+
+        Thinking is always off here, whatever the global switch: the letters are read from the first output
+        token, which with thinking on would be the start of the thinking, not the answer.
         """
         count = len(options)
         if not MIN_OPTIONS <= count <= MAX_OPTIONS:
@@ -481,6 +531,7 @@ class VLMClient:
                     {"role": "user", "content": message_content(prompt, image)},
                 ],
                 max_tokens=OPTION_OUTPUT_TOKENS,
+                enable_thinking=False,
                 logprobs=True,
                 top_logprobs=TOP_LOGPROBS,
             )

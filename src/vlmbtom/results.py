@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .config import OUTPUT_ROOT, load_settings
+from .config import OUTPUT_ROOT, load_settings, thinking_setting
 
 
 def _encode(value):
@@ -69,13 +69,18 @@ def load_representations(folder, *, format_candidates):
     return trials
 
 
+# Runs with the global thinking switch on are kept apart from runs with it off.
+THINKING_SUFFIX = "-thinking"
+
+
 def run_folder(task, model=None):
-    """Return the selected model's output path for the task: outputs/models/<model>/<task>/."""
+    """Return the selected model's output path for the task: outputs/models/<model>/<task>/, or
+    outputs/models/<model>-thinking/<task>/ with the global thinking switch (VLM_THINKING=1) on."""
     if model is None:
         model = load_settings().model
     if not model or Path(model).name != model or model in (".", ".."):
         raise ValueError("Model must be a single folder name")
-    return OUTPUT_ROOT / "models" / model / task
+    return OUTPUT_ROOT / "models" / (model + THINKING_SUFFIX if thinking_setting() else model) / task
 
 
 def trial_folder(folder, trial_ids):

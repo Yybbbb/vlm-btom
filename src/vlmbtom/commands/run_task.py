@@ -80,11 +80,13 @@ def missing_counts(ratings):
     return {key: sum(any(value is None for value in row.values()) for row in rows) for key, rows in ratings.items()}
 
 
-def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity_only=False, ablations=()):
+def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity_only=False, ablations=(),
+        skip_baseline=False):
     """Rate the trial pictures of task directly (the VLM-alone baseline), then propose each trial's formats
     (component 0) and read the trial into each (component 1), on every trial of the task or on trial_ids.
 
-    Without send_baseline_requests the baseline is answered from stored replies only.
+    Without send_baseline_requests the baseline is answered from stored replies only; with skip_baseline it is not
+    asked at all (ratings.json then has no frames/forced_choice row, and infer_mental_states runs without it).
     With "rating_agreement" in ablations, also rate every valid reading and save each trial's rating-agreement
     format choice (an ablation of component 0's value score). validity_only runs only the proposals and readings
     of the named trials and reports how many trials have no valid reading, without the human data.
@@ -92,6 +94,8 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     """
     if validity_only and trial_ids is None:
         raise ValueError("Validity checks require explicit trial IDs")
+    if skip_baseline and send_baseline_requests:
+        raise ValueError("skip_baseline and send_baseline_requests exclude each other")
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
         raise ValueError(f"Unknown ablations {sorted(unknown)}")
@@ -116,7 +120,7 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     # The VLM-alone baseline asks each trial's questions as participants saw them; the model's parts use the task's.
     baseline_questions = [forced_choice.trial_choices(data, trial) for trial in trials]
     baseline = client
-    if not send_baseline_requests and not validity_only:
+    if not send_baseline_requests and not validity_only and not skip_baseline:
         baseline = VLMClient(cache_only=True)
         missing = missing_baseline(baseline, data, config, prefix, baseline_questions)
         if missing:
@@ -151,7 +155,7 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     save(rep / "format_choice.json", dict(readings_per_form=formats.READINGS_PER_FORM, trials=records))
 
     ratings = {}
-    if not validity_only:
+    if not validity_only and not skip_baseline:
         frames = [{"frames": (shown.caption, shown.parts if shown.caption else None)} for shown in stimuli]
         ratings = measure_inputs(baseline, forced_choice.rate, "forced_choice", prefix, baseline_questions, data,
                                  frames, {"frames"}, failures)
@@ -218,6 +222,8 @@ def main():
     parser.add_argument("task", choices=TASKS)
     parser.add_argument("--cache-only", action="store_true")
     parser.add_argument("--send-baseline-requests", action="store_true")
+    parser.add_argument("--skip-baseline", action="store_true",
+                        help="Do not ask the VLM-alone baseline (the model's inference does not need it)")
     parser.add_argument("--trials", nargs="+", help="Only these trial IDs")
     parser.add_argument("--validity-only", action="store_true", help="Run only the named trials' format proposals and readings and report them")
     parser.add_argument("--ablations", nargs="+", choices=ABLATIONS, default=(),
@@ -225,11 +231,14 @@ def main():
     args = parser.parse_args()
     if args.validity_only and not args.trials:
         parser.error("--validity-only requires --trials")
+    if args.skip_baseline and args.send_baseline_requests:
+        parser.error("--skip-baseline and --send-baseline-requests exclude each other")
     from vlmbtom.config import load_settings
     settings = load_settings()
     folder = run_folder(args.task, settings.model)
     print(settings.banner(trial_folder(folder, args.trials)), flush=True)
-    run(args.task, args.cache_only, args.send_baseline_requests, args.trials, args.validity_only, args.ablations)
+    run(args.task, args.cache_only, args.send_baseline_requests, args.trials, args.validity_only, args.ablations,
+        args.skip_baseline)
 
 
 if __name__ == "__main__":

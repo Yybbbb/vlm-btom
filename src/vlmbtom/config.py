@@ -36,7 +36,7 @@ def token_limit(name):
 
 def _load_dotenv(path: Path) -> None:
     """Minimal KEY=VALUE loader; real environment variables take precedence."""
-    supported = {"VLM_BASE_URL", "VLM_API_KEY", "VLM_MODEL", "VLM_CACHE",
+    supported = {"VLM_BASE_URL", "VLM_API_KEY", "VLM_MODEL", "VLM_CACHE", "VLM_THINKING",
                  "VLM_TIMEOUT_S", "VLM_CONCURRENCY", "VLM_IMAGE_MIN_TOKENS", "WU_REPO",
                  "FORMAT_CHOICE_PROMPT_TOKEN_LIMIT", "FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT",
                  "FORMAT_CHOICE_USAGE_LOG"}
@@ -51,8 +51,21 @@ def _load_dotenv(path: Path) -> None:
             os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+def thinking_setting() -> bool:
+    """Return the global thinking switch VLM_THINKING (environment or project .env): "0" or unset is off, "1" on.
+
+    It sets enable_thinking on every request that does not set it itself, and gives the runs their own output folder.
+    Raise ValueError for any other value.
+    """
+    _load_dotenv(ROOT / ".env")
+    value = os.environ.get("VLM_THINKING", "").strip()
+    if value not in ("", "0", "1"):
+        raise ValueError("VLM_THINKING must be 0 or 1")
+    return value == "1"
+
+
 class Settings(NamedTuple):
-    """Connection, cache, request sizing and optional format-choice accounting settings."""
+    """Connection, cache, request sizing, the thinking switch and optional format-choice accounting settings."""
     base_url: str
     api_key: str
     model: str
@@ -63,9 +76,12 @@ class Settings(NamedTuple):
     prompt_token_limit: int | None = None
     completion_token_limit: int | None = None
     usage_log: Path | None = None
+    thinking: bool = False
 
     def banner(self, folder):
-        return f"model={self.model} host={urlsplit(self.base_url).hostname} output={folder}"
+        sampling = "thinking (temperature 1.0, top_p 0.95)" if self.thinking else "non-thinking (temperature 0.7, top_p 0.8)"
+        return (f"model={self.model} thinking={'on' if self.thinking else 'off'} sampling={sampling} "
+                f"host={urlsplit(self.base_url).hostname} output={folder}")
 
 
 def _required(name: str) -> str:
@@ -96,4 +112,5 @@ def load_settings() -> Settings:
         image_min_tokens=minimum,
         cache_path=cache,
         timeout_s=float(os.environ.get("VLM_TIMEOUT_S", DEFAULT_TIMEOUT_S)),
+        thinking=thinking_setting(),
     )

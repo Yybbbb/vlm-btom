@@ -44,8 +44,12 @@ def interval(samples):
     return np.percentile(finite, INTERVAL_PERCENTILES).tolist() if len(finite) else [None, None]
 
 
-def estimates(points, samples, failures, name):
-    """Summarize points and samples for name, recording nonfinite draw counts in failures."""
+def estimates(points, samples, failures, name, with_r2=False):
+    """Summarize points and samples for name, recording nonfinite draw counts in failures.
+
+    with_r2 adds R² = r² (the plan's and CogGym's definition, not 1 - SSres/SStot), its interval from the squared
+    bootstrap draws of r; it is left out for paired differences and the split-half samples.
+    """
     result = {}
     for metric, point, draws in zip(("r", "mae"), points, samples, strict=True):
         skipped = int((~np.isfinite(draws)).sum())
@@ -53,6 +57,9 @@ def estimates(points, samples, failures, name):
             failures.append(dict(kind="skipped_draws", predictor=name, metric=metric, count=skipped,
                                  reason="undefined statistic in resample"))
         result[metric] = [float(point) if np.isfinite(point) else None, *interval(draws)]
+    if with_r2:
+        r, draws = points[0], np.asarray(samples[0])
+        result["r2"] = [float(r * r) if np.isfinite(r) else None, *interval(draws * draws)]
     return result
 
 
@@ -83,7 +90,7 @@ def summarize(observed, predictors, failures, scope, contrasts):
         values = values[included]
         points[name] = paired_statistics(values.ravel(), observed.ravel())
         draws[name] = paired_statistics(values[indices].reshape(len(indices), -1), observed[indices].reshape(len(indices), -1))
-    scores = {name: estimates(points[name], draws[name], failures, f"{scope}/{name}") for name in points}
+    scores = {name: estimates(points[name], draws[name], failures, f"{scope}/{name}", with_r2=True) for name in points}
     paired = {}
     for left, right in contrasts:
         name = left + " minus " + right

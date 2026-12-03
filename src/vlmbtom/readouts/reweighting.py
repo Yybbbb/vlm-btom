@@ -13,7 +13,7 @@ can still get weight 0.0, too small to represent.
 import math
 
 from ..inference import normalize
-from .key_steps import mixed
+from .likelihood import mixed
 
 EPSILONS = (0.5, 0.1, 0.01)
 COUNTINGS = ("by_count", "by_share")
@@ -88,7 +88,7 @@ def match_weighting(records, names):
 
 
 def reweighted(models, log_weights):
-    """Return models with each format's readings weighted by log_weights and mixed again (key_steps.mixed).
+    """Return models with each format's readings weighted by log_weights and mixed again (likelihood.mixed).
 
     log_weights holds, per format, trial and reading, a log weight or None. The readings with a posterior and a log
     weight get exp(log weight - their largest), renormalized to sum to one; every other reading gets weight 0 and
