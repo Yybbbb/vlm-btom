@@ -57,6 +57,9 @@
 | `picture_agreement` | `infer_mental_states` | task、trial、format、reading、attempt |
 | `whole_reading_match` | `infer_mental_states` | task、trial、format、reading、option_order |
 | 检查名（四项预测检查） | `infer_mental_states` | task、trial、format、reading、step（逐步检查）、request `prediction` 或 `comparison`、attempt |
+| `likelihood_by_elimination` | `infer_mental_states` | task、trial、format、reading、state、key_step、order、round、option_order 0 |
+| `likelihood_by_move_kind` | `infer_mental_states` | task、trial、format、reading、state、key_step、request `kind` 或 `move`、option_order |
+| `likelihood_by_yes_no` | `infer_mental_states` | task、trial、format、reading、state、key_step、move、option_order |
 | `object_label`、`eating` | `read_scenes baker1` | task、trial、object（从 1 起）或 start 与 end、option_order |
 | `path_reading` | `read_scenes baker2` | task、trial、reading 0–4 |
 | `object_label`、`arrow_choice` | `read_scenes aboody1` | task、trial、object（仅 `object_label`，从 1 起）、option_order |
@@ -67,6 +70,10 @@
 | --- | --- |
 | `reading`（`run_task`、`infer_mental_states`） | 该读法在 `run_task` 中自身的序号，0–2，被丢弃的读法也计入。`infer_mental_states` 只就有效读法提问，但沿用这一序号；它保存的失败记录中的 `reading_index`、`states.json` 中的 `source.reading` 以及 `dropped_reading` 记录中的 `reading` 都是同一序号。 |
 | `attempt` | `format_reading` 从 1 起计，与保存的 `selected_attempt` 一致；其余阶段从 0 起计。 |
+| `state`、`key_step`（`key_step_likelihood`、似然设计） | 状态在该试次状态列表中的序号，以及关键步骤在该读法按图片顺序排列的步骤中的序号，均从 0 起计；似然设计沿用 6c 的含义。 |
+| `order`、`round`（`likelihood_by_elimination`） | `order`：该步可选动作的循环顺序，0 或 1，与 `key_step_likelihood` 中的 `option_order` 相同。`round`：从 1 起计；第 1 轮列出全部可选动作。每一轮是一个请求，按该顺序列出剩余动作，因此其 `option_order` 为 0。 |
+| `move`（`likelihood_by_yes_no`） | 所问的可选动作，以名称表示；`option_order` 为 0 时 Yes 在前，为 1 时 No 在前。 |
+| 输出中的逐读法列表 | `likelihoods.json`（模型的及各设计的）、检查文件（`rule_check.json` 等）和 `reading_weights.json` 中，逐读法的列表按有效读法的顺序排列，不注明序号。`representation/format_choice/<format>.json` 将它们对应到 `run_task` 序号：有效读法即其中带记录的读法，按列表顺序排列，读法在该列表中的位置就是其序号。 |
 
 `ordered_map` 在客户端的并发上限内同时处理独立请求，按输入顺序返回结果。
 

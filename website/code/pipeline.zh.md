@@ -2,7 +2,7 @@
 
 ## 模型如何工作 {#flowcharts}
 
-对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。[消融](bayesian-inference.zh.md#ablations)默认关闭，用于改变组件 0 组合格式的方式、以其他方式给读法加权，或拟合 γ。
+对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。[消融](bayesian-inference.zh.md#ablations)默认关闭，用于改变组件 0 组合格式的方式、以其他方式给读法加权、以其他方式读出似然，或拟合 γ。
 
 ```mermaid
 flowchart TB
@@ -55,6 +55,7 @@ flowchart TB
 | 状态与似然（4–6） | 每个试次一次状态提案；每个状态 × 关键步骤 × 读法一道选项题。 |
 | 预测（7–8） | 每份读法在 γ = 1 下做贝叶斯更新，在格式内混合读法，对每个 λ 按 V(R) 加权或选取格式；另给出每种单一格式的行。 |
 | 读法权重（消融） | 仅在 `--ablations rule_check`（每个试次一次规则请求，每份读法一次检查）、`picture_agreement`（每份读法一个请求）、`whole_reading_match`（每份读法两个）、`structured_predictive_check_per_step`（每步每份读法两个）、`structured_predictive_check_rolled_forward`（每份读法两个）、`free_text_predictive_check_per_step`（每步每份读法两个）、`free_text_predictive_check_rolled_forward`（每份读法两个）或 `behaviour_explanation`（不发请求）时：用这些[读法权重](reading-weights.zh.md)重算每一行，并用规则检查与每项已开启的组件 3 检查的组合再算一遍（[组合](reading-weights.zh.md#combinations)）。 |
+| 似然设计（消融） | 仅在 `--ablations likelihood_by_elimination`（第 1 轮再问一次 6c 的问题，所做动作仍缺失时在剩余选项上逐轮重问）、`likelihood_by_move_kind`（每个阶段两个请求：先问类别，再问类别内的动作）或 `likelihood_by_yes_no`（每个可选动作两个）时，按每个状态 × 关键步骤 × 读法：用这样读出的似然重算每一行，开启读法权重时也在每种权重下重算（[似然设计](bayesian-inference.zh.md#likelihood-designs)）。 |
 | 评估 | 按题和每个主范围将预测与被试均值比较，并给出覆盖率和 Wu 结果分层。 |
 
 两次运行使用同一模型。用任务标识替换 `<task>`。

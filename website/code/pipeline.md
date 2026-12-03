@@ -2,7 +2,7 @@
 
 ## How the model works {#flowcharts}
 
-For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, change how component 0 combines the formats, weight the readings otherwise, or fit γ.
+For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, change how component 0 combines the formats, weight the readings otherwise, read the likelihood otherwise, or fit γ.
 
 ```mermaid
 flowchart TB
@@ -55,6 +55,7 @@ flowchart TB
 | States and likelihood (4–6) | One state proposal per trial; one option question per state × key step × reading. |
 | Predict (7–8) | Bayes per reading at γ = 1, readings mixed within a format, formats weighted or picked by V(R) for each λ; one row per single format as well. |
 | Reading weights (ablations) | Only with `--ablations rule_check` (one rules request per trial, one check per reading), `picture_agreement` (one request per reading), `whole_reading_match` (two per reading), `structured_predictive_check_per_step` (two per step and reading), `structured_predictive_check_rolled_forward` (two per reading), `free_text_predictive_check_per_step` (two per step and reading), `free_text_predictive_check_rolled_forward` (two per reading) or `behaviour_explanation` (no request): every row again with those [reading weights](reading-weights.md), and with the rule check combined with each component 3 check that is on ([combinations](reading-weights.md#combinations)). |
+| Likelihood designs (ablations) | Only with `--ablations likelihood_by_elimination` (6c's question asked again in round 1, then over the options left, round by round, while the move made is missing), `likelihood_by_move_kind` (two requests per stage: kind, then move within the kind) or `likelihood_by_yes_no` (two per move offered), per state × key step × reading: every row again, also under each reading weighting, with the likelihood read that way ([likelihood designs](bayesian-inference.md#likelihood-designs)). |
 | Evaluate | Compare predictions with participant means per question and per headline scope, with coverage and Wu outcome strata. |
 
 Use the same model for both runs. Replace `<task>` with the task ID.

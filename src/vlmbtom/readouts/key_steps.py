@@ -32,7 +32,8 @@ show the moves of {agent}, give no steps.
 shows a move of {agent} or what it changed, for example a drawn path, an arrow, a route, a choice made or a final
 state. An entry recorded per picture counts only if its value at the first picture shows this.
 Return JSON {{"steps":[{{"picture":1,"move":"...","alternatives":["..."]}}],"reveals_action":["..."]}}."""
-STEP_QUESTION = "\n\nAssume this is true: {state}\nWhich of these is the next move of {agent}?"
+STEP_QUESTION = "\n\nAssume this is true: {state}\n{question}"
+NEXT_MOVE = "Which of these is the next move of {agent}?"
 
 
 def check_reply(reply, candidate, moves, pictures):
@@ -83,6 +84,12 @@ def request_steps(client, prefix, text, candidate, agent, moves, pictures, posit
                          position=dict(position, stage="key_steps"))
 
 
+def step_question(prefix, situation, state, question):
+    """Return the question about one key step: the instruction text prefix, the situation before the step,
+    "Assume this is true: <state>" and question (score_options adds the options)."""
+    return join(prefix, situation + STEP_QUESTION.format(state=state, question=question))
+
+
 def situation(record, candidate, stimulus, agent, picture, pictures, revealing):
     """Render the reading before the step in picture. A single picture has only the situation before the move."""
     if pictures == 1:
@@ -120,7 +127,7 @@ def score_reading(client, prefix, reading, states, agent, stimulus, pictures, fa
     def score(job):
         s, k = job
         step = steps[k]
-        question = join(prefix, step["situation"] + STEP_QUESTION.format(state=states[s]["state"], agent=agent))
+        question = step_question(prefix, step["situation"], states[s]["state"], NEXT_MOVE.format(agent=agent))
         try:
             return client.score_options(question, step["options"],
                                         position=dict(position, stage="key_step_likelihood", state=s, key_step=k),

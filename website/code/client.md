@@ -57,6 +57,9 @@ The reply cache only resumes a crashed run. It never answers another run or anot
 | `picture_agreement` | `infer_mental_states` | task, trial, format, reading, attempt |
 | `whole_reading_match` | `infer_mental_states` | task, trial, format, reading, option_order |
 | The check's name (four predictive checks) | `infer_mental_states` | task, trial, format, reading, step (per step), request `prediction` or `comparison`, attempt |
+| `likelihood_by_elimination` | `infer_mental_states` | task, trial, format, reading, state, key_step, order, round, option_order 0 |
+| `likelihood_by_move_kind` | `infer_mental_states` | task, trial, format, reading, state, key_step, request `kind` or `move`, option_order |
+| `likelihood_by_yes_no` | `infer_mental_states` | task, trial, format, reading, state, key_step, move, option_order |
 | `object_label`, `eating` | `read_scenes baker1` | task, trial, object (from 1) or start and end, option_order |
 | `path_reading` | `read_scenes baker2` | task, trial, reading 0–4 |
 | `object_label`, `arrow_choice` | `read_scenes aboody1` | task, trial, object (`object_label` only, from 1), option_order |
@@ -67,6 +70,10 @@ The reply cache only resumes a crashed run. It never answers another run or anot
 | --- | --- |
 | `reading` (`run_task`, `infer_mental_states`) | The reading's own index in `run_task`, 0–2, dropped readings counted. `infer_mental_states` asks only about valid readings and keeps that index; it saves the same index as `reading_index` in failure records, `source.reading` in `states.json` and `reading` in `dropped_reading` records. |
 | `attempt` | From 1 in `format_reading`, as the saved `selected_attempt`; from 0 in every other stage. |
+| `state`, `key_step` (`key_step_likelihood`, the likelihood designs) | The state's place in the trial's list of states and the key step's place among the reading's steps in picture order, both from 0; the likelihood designs use 6c's meanings. |
+| `order`, `round` (`likelihood_by_elimination`) | `order`: the cyclic order of the step's moves, 0 or 1, as `option_order` in `key_step_likelihood`. `round`: from 1; round 1 lists every move offered. Each round is one request listing the moves left in that order, so its `option_order` is 0. |
+| `move` (`likelihood_by_yes_no`) | The offered move asked about, by name; `option_order` 0 lists Yes first, 1 No first. |
+| Per-reading lists in the outputs | In `likelihoods.json` (the model's and each design's), the check files (`rule_check.json` and the others) and `reading_weights.json`, the lists per reading follow valid-reading order and name no index. `representation/format_choice/<format>.json` maps them to the `run_task` index: the valid readings are its readings with a record, in list order, and a reading's place in that list is its index. |
 
 `ordered_map` runs independent calls side by side up to the client's concurrency limit and returns results in input order.
 

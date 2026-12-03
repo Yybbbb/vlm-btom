@@ -16,7 +16,7 @@
 | `src/vlmbtom/tasks/` | Trial accessors, shared stimulus drawings and the Wu frame decoder |
 | `src/vlmbtom/scene_reading/` | Fixed scene readers, a separate command: turn trial pictures into scenes and check them by redrawing what the reader found and against each task's rules. |
 | `src/vlmbtom/representation/` | Format proposals and readings (components 0–1), the rating-agreement ablation, and each task's agent and moves. |
-| `src/vlmbtom/readouts/` | The VLM-alone forced choice, states and priors, key-step likelihoods and Bayes, and the reading-weight ablations (rule check, picture agreement, whole-reading match, structured and free-text predictive checks, reweighting). |
+| `src/vlmbtom/readouts/` | The VLM-alone forced choice, states and priors, key-step likelihoods and Bayes, the reading-weight ablations (rule check, picture agreement, whole-reading match, structured and free-text predictive checks, reweighting), and the likelihood-design ablations. |
 | `src/vlmbtom/evaluation/` | Compare ratings with participant responses. |
 | `src/vlmbtom/vlm/` | Send requests to the model, each at a named position of a named run; the SQLite reply cache only resumes a crashed run. |
 | `src/vlmbtom/commands/` | Task runs, scene reading, data conversion and API checks |
@@ -52,7 +52,7 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 | 7 · Inference | Normalize prior × likelihood per reading (γ = 1). Mix posteriors within a format. |
 | 8 · Response | Mix the formats' posteriors by exp(V(R)) or take the best V(R), for each λ; take expected scale answers and normalize distribution groups. |
 
-[Ablations](bayesian-inference.md#ablations), off by default: equal mixing of the formats and the rating-agreement choice replace the value score; the rule check (component 2), picture agreement and the four predictive checks (component 3), the whole-reading match and behaviour weighting replace the equal reading weights and recompute every row; with the rule check on, its combination with each component 3 check adds rows too; fitted γ adds, for every row, γ fitted leave-one-trial-out.
+[Ablations](bayesian-inference.md#ablations), off by default: equal mixing of the formats and the rating-agreement choice replace the value score; the rule check (component 2), picture agreement and the four predictive checks (component 3), the whole-reading match and behaviour weighting replace the equal reading weights and recompute every row; with the rule check on, its combination with each component 3 check adds rows too; fitted γ adds, for every row, γ fitted leave-one-trial-out; three likelihood designs read the key-step likelihood otherwise (by elimination, by move kind, by yes or no) and recompute every row.
 
 | Operation | Protocol |
 | --- | --- |

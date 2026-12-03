@@ -13,8 +13,8 @@ from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
                                         scope_tags)
-from vlmbtom.readouts import (bayesian, forced_choice, free_text_predictive_check, key_steps, picture_agreement,
-                               rule_check, structured_predictive_check, whole_reading_match)
+from vlmbtom.readouts import (bayesian, forced_choice, free_text_predictive_check, key_steps, likelihood_designs,
+                               picture_agreement, rule_check, structured_predictive_check, whole_reading_match)
 from vlmbtom.readouts.inputs import stimulus, with_question
 from vlmbtom.readouts.reweighting import (answer_counts, behaviour_weighting, check_weightings, match_weighting,
                                           mixture_weights, reweighted, rule_check_combinations)
@@ -36,12 +36,14 @@ COST_WEIGHTS = (0, 0.01, 0.03, 0.1, 0.3, 1)
 VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
                          for kind in ("value_weighted", "best_by_value"))
 # Ablations, off by default: alternatives to component 0's value score (with the row each adds), reading weights in
-# place of the equal ones (each adds every row of the model, recomputed), and fitted gamma.
+# place of the equal ones (each adds every row of the model, recomputed), fitted gamma, and other ways to read the
+# likelihood of component 6c (each adds every row of the model with its own likelihood, also under each weighting).
 FORMAT_CHOICE_ABLATIONS = {"equal_mixing": "all_formats_mixed", "rating_agreement": "chosen_by_rating_agreement"}
 PREDICTIVE_CHECKS = (*structured_predictive_check.CHECKS, *free_text_predictive_check.CHECKS)
 READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", *PREDICTIVE_CHECKS,
                             "behaviour_explanation")
-ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *READING_WEIGHT_ABLATIONS, "fitted_gamma")
+LIKELIHOOD_DESIGNS = likelihood_designs.DESIGNS
+ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *READING_WEIGHT_ABLATIONS, "fitted_gamma", *LIKELIHOOD_DESIGNS)
 # The component 3 checks: with the rule check also on, each adds the rows of their combination.
 COMPONENT_3_CHECKS = ("picture_agreement", "whole_reading_match", *PREDICTIVE_CHECKS)
 
@@ -168,6 +170,32 @@ def per_trial_models(client, data, module, headers, stimuli, queries, names, wei
     return trials, models
 
 
+def likelihood_design_models(client, design, models, states, headers, module, ids, indices, failures, position):
+    """Score every reading of the model's models again with the likelihood design (likelihood_designs.rate), asked
+    at position (the task) with each trial and format.
+
+    models holds, per format, the model's model of each trial (None without states or readings); its key steps,
+    situations and states are reused, none is asked again. indices holds, per trial and format, each valid reading's
+    index in run_task, in the order of the model's readings. Return the design's models in the same shape. Reasons
+    are recorded.
+    """
+    kinds = module.MOVE_KINDS if design == 'likelihood_by_move_kind' else None
+    jobs = [(name, i) for name, rows in models.items() for i, model in enumerate(rows) if model is not None]
+
+    def infer(job):
+        name, i = job
+        issues = []
+        group, = states[i]
+        return likelihood_designs.rate(client, design, headers[i], models[name][i], indices[i][name], group,
+                                       module.AGENT, kinds, issues, dict(position, trial=ids[i], format=name)), issues
+
+    result = {name: [None] * len(ids) for name in models}
+    for (name, i), (model, issues) in zip(jobs, ordered_map(client, infer, jobs), strict=True):
+        result[name][i] = model
+        failures.extend(dict(issue, trial=ids[i], candidate=name, method=PER_TRIAL) for issue in issues)
+    return result
+
+
 def value_choices(models, costs):
     """Score each available format of one trial by V(R) for every cost weight.
 
@@ -191,15 +219,16 @@ def value_choices(models, costs):
 
 
 def per_trial_grids(models, states, values, ids, coverage, convert, ablations=(), rating_choices=None,
-                    gammas=(REFERENCE_GAMMA,), weighting=None):
+                    gammas=(REFERENCE_GAMMA,), weighting=None, design=None):
     """Predict every row at each of gammas: single formats, the value-score rows and the rows of the named ablations.
 
     The value weights use P(a | R) at gamma = 1 for every gamma. The equal_mixing ablation mixes the available
     formats with equal mass (all_formats_mixed); rating_agreement takes the format rating_choices names for each
     trial (chosen_by_rating_agreement). A trial without such a posterior has no prediction. weighting names the
     reading-weight ablation whose reweighted models these are; its rows and coverage are named <weighting>/<row>.
+    design names the likelihood design whose models these are: <design>/<row>, or <design>/<weighting>/<row>.
     """
-    prefix = f'{weighting}/' if weighting else ''
+    prefix = ''.join(f'{name}/' for name in (design, weighting) if name)
     selections = [*models, *VALUE_SELECTIONS, *(FORMAT_CHOICE_ABLATIONS[name] for name in ablations
                                                  if name in FORMAT_CHOICE_ABLATIONS)]
     grids = {name: {} for name in selections}
@@ -241,6 +270,22 @@ def trial_values(models, costs, ids):
             for i, t in enumerate(ids)]
 
 
+def weighted_grids(models, weightings, states, costs, ids, coverage, convert, gammas, design=None):
+    """Predict every row of models again under each reading weighting (weighting -> log weights).
+
+    Return the grids (per_trial_grids, named <weighting>/<row>, or <design>/<weighting>/<row> with design) and, per
+    weighting, each reading's renormalized weight and the trials' value choices.
+    """
+    grids, weighted = {}, {}
+    for weighting, log_weights in weightings.items():
+        weighted_models = reweighted(models, log_weights)
+        weighted_values = trial_values(weighted_models, costs, ids)
+        grids.update(per_trial_grids(weighted_models, states, weighted_values, ids, coverage, convert,
+                                     gammas=gammas, weighting=weighting, design=design))
+        weighted[weighting] = dict(weights=mixture_weights(weighted_models, log_weights), value=weighted_values)
+    return grids, weighted
+
+
 def baseline_ratings(folder, task, ids, ratings_file=None):
     """Return the VLM-alone row (frames/forced_choice) for ids from run_task's ratings.json in folder, or ratings_file."""
     path = ROOT / ratings_file if ratings_file else folder / 'ratings.json'
@@ -276,9 +321,13 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     structured predictive checks ask each reading's predicted values per step or rolled forward and whether the
     pictures show them, the free-text predictive checks ask for a description of each later picture and whether the
     picture matches it, behaviour_explanation needs no request; with rule_check and a component 3 check both on,
-    every row also with the product of their weights, no request); or with fitted_gamma, for every row, gamma fitted
-    leave-one-trial-out over GAMMAS. With trial_ids, read the readings that run_task wrote for the same trial
-    selection. The predictive checks are refused for a task with a trial of one picture.
+    every row also with the product of their weights, no request); with fitted_gamma, for every row, gamma fitted
+    leave-one-trial-out over GAMMAS; or every row of the model, also under each weighting, with the likelihood read
+    another way (LIKELIHOOD_DESIGNS: by elimination, by move kind, by yes or no), from the model's key steps,
+    situations and states. With trial_ids, read the readings that run_task wrote for the same trial selection. The
+    predictive checks are refused for a task with a trial of one picture, likelihood_by_move_kind for a task without
+    move kinds. Once the ablations, trial IDs, saved readings and ratings files are checked, print the client's run
+    name and save it with the outputs (start_run).
     """
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
@@ -286,6 +335,11 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     config = TASKS[task]
     if not hasattr(config.representation, "MOVES"):
         raise ValueError(f"{task} defines no agent moves for the key-step likelihood")
+    if 'likelihood_by_move_kind' in ablations:
+        if not hasattr(config.representation, "MOVE_KINDS"):
+            raise ValueError(f"The two-stage likelihood (likelihood_by_move_kind) does not apply to {task}: it defines "
+                             f"no move kinds, and each step offers its {len(config.representation.MOVES)} moves")
+        likelihood_designs.check_kinds(config.representation.MOVE_KINDS, config.representation.MOVES)
     data = config.loader.load(task)
     if trial_ids is not None:
         requested = set(map(str, trial_ids))
@@ -313,6 +367,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         raise FileNotFoundError(f"Run run_task to write missing saved readings for {client.model_id} under {source}: {error.filename}") from None
     ratings = baseline_ratings(source, task, ids, ratings_file)
     rating_choices = rating_agreement_choices(source, task, ids) if 'rating_agreement' in ablations else None
+    start_run(out, client.run)
     tags = [q['tag'] for q in queries]
     human = config.loader.human(task)
     _, means = participant_targets(data, human)
@@ -398,13 +453,28 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     fitted = 'fitted_gamma' in ablations
     gammas = GAMMAS if fitted else (REFERENCE_GAMMA,)
     grids = per_trial_grids(models, states, values, ids, coverage, convert, ablations, rating_choices, gammas)
-    weighted = {}
-    for weighting, log_weights in weightings.items():
-        weighted_models = reweighted(models, log_weights)
-        weighted_values = trial_values(weighted_models, costs, ids)
-        grids.update(per_trial_grids(weighted_models, states, weighted_values, ids, coverage, convert,
-                                     gammas=gammas, weighting=weighting))
-        weighted[weighting] = dict(weights=mixture_weights(weighted_models, log_weights), value=weighted_values)
+    reweighted_rows, weighted = weighted_grids(models, weightings, states, costs, ids, coverage, convert, gammas)
+    grids.update(reweighted_rows)
+    designs = {}
+    for design in LIKELIHOOD_DESIGNS:
+        if design not in ablations:
+            continue
+        design_models = likelihood_design_models(client, design, models, states, headers, config.representation, ids,
+                                                 indices, failures, dict(task=task))
+        for name, rows in design_models.items():
+            likelihoods[f'format_choice/{design}/{name}/{PER_TRIAL_ROW}'] = rows
+        design_values = trial_values(design_models, costs, ids)
+        grids.update(per_trial_grids(design_models, states, design_values, ids, coverage, convert, gammas=gammas,
+                                     design=design))
+        # Behaviour weighting weights a reading by its P(a | z), here under the design's likelihood.
+        design_weightings = {weighting: behaviour_weighting(design_models) if weighting == 'behaviour_explanation'
+                             else log_weights for weighting, log_weights in weightings.items()}
+        design_rows, design_weighted = weighted_grids(design_models, design_weightings, states, costs, ids, coverage,
+                                                      convert, gammas, design=design)
+        grids.update(design_rows)
+        designs[design] = dict(value=design_values)
+        if design_weighted:
+            designs[design]['reading_weights'] = design_weighted
     for selection, predictions in grids.items():
         key = f'format_choice/{selection}/{PER_TRIAL_ROW}'
         ratings[key] = predictions[REFERENCE_GAMMA]
@@ -420,6 +490,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     outputs.extend(checks.items())
     if weighted:
         outputs.append(('reading_weights', weighted))
+    outputs.extend(designs.items())
     for key, value in outputs:
         save(out / f'{key}.json', value)
     aligned = {k: [row or dict.fromkeys(tags) for row in rows] for k, rows in ratings.items()}
@@ -482,8 +553,6 @@ def main():
     if not hasattr(TASKS[args.task].representation, "MOVES"):
         parser.error(f"{args.task} defines no agent moves for the key-step likelihood")
     client = VLMClient(run=args.run)
-    folder = ROOT / args.output_dir if args.output_dir else run_folder(args.task, client.model_id) / "mental_states"
-    start_run(trial_folder(folder, args.trials), args.run)
     run(args.task, args.candidates, client, trial_ids=args.trials, output_dir=args.output_dir,
         ratings_file=args.ratings_file, ablations=args.ablations)
     print(client.stats, flush=True)
