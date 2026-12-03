@@ -2,7 +2,7 @@
 
 | 基线 | 输入 |
 | --- | --- |
-| `forced_choice`（仅 VLM） | 仅 VLM 基线：全部帧和答题图片；未加 `run_task --send-baseline-requests` 时只用已存回复。开启评分一致性消融时，同一强迫选择另对每份有效读法的文本评分。 |
+| `forced_choice`（仅 VLM） | 仅 VLM 基线：全部帧和答题图片，由 `run_task --send-baseline-requests` 发送。开启评分一致性消融时，同一强迫选择另对每份有效读法的文本评分。 |
 | `constant`（随机作答） | 项目说明中的分数下限，不发请求：每道题取量表中点，分布题组中 n 道题各取 1/n。摘要中标为 Random (constant)。 |
 
 运行 `python -m vlmbtom.commands.infer_mental_states <task>` 对保存的格式读法作推断。推断摘要报告点估计和有限试次–问题对数，`metrics.json` 提供估计值及自助抽样区间。 [推断输入](bayesian-inference.zh.md)

@@ -107,11 +107,12 @@ def save_face_pair(pictures, start, end, height, pitch, target):
     pair.save(target)
 
 
-def read(client, images, directory):
+def read(client, images, directory, position):
     """Read ordered images with client and write object and face crops into directory.
 
-    Return the candidates, selected scene, reconstruction error and supporting
-    diagnostics. A picture failure names its frame.
+    Object k's label is the stage "object_label" at position (task and trial) with object k (from 1); whether the
+    student has eaten is the stage "eating" with the start and end cells of the path. Return the candidates,
+    selected scene, reconstruction error and supporting diagnostics. A picture failure names its frame.
     """
     prompts = dict(labels=CROP, eating=EATING)
     directory.mkdir(parents=True, exist_ok=True)
@@ -128,7 +129,9 @@ def read(client, images, directory):
                     candidates=[], selection=None, scene=None, error=None,
                     failure=f"{images[0]}: {exc}")
     crops = save_candidate_crops(pictures[0], objects, size[1], pitch, directory)
-    scores = ordered_map(client, lambda path: score_options(client, CROP, OPTIONS, path), crops)
+    scores = ordered_map(client, lambda job: score_options(client, CROP, OPTIONS, job[1],
+                                                           position=dict(position, stage="object_label", object=job[0])),
+                         list(enumerate(crops, 1)))
     replies = list(samples(scores))
     candidates = []
     tracking_failure = None
@@ -157,7 +160,10 @@ def read(client, images, directory):
             break
         except RejectedReading as exc:
             candidates.append(dict(scene=None, error=None, reasons=[str(exc)], replies=[n]))
-    votes = ordered_map(client, lambda path: score_options(client, EATING, ["Yes", "No"], path), ending_crops.values())
+    votes = ordered_map(client, lambda job: score_options(client, EATING, ["Yes", "No"], job[1],
+                                                          position=dict(position, stage="eating", start=list(job[0][0]),
+                                                                        end=list(job[0][1]))),
+                        list(ending_crops.items()))
     endings = dict(zip(ending_crops, votes, strict=True))
     candidates = merge(candidates, "replies")
     score(candidates, lambda scene: math.fsum(frame_errors(scene, frames)))

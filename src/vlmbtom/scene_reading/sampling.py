@@ -6,8 +6,8 @@ import numpy as np
 
 from ..vlm.client import OPTION_ROTATIONS, ordered_map
 
-# The reader protocol samples five readings, seeds 0 to 4, at the client's shared sampling settings.
-CANDIDATE_SEEDS = tuple(range(5))
+# The reader protocol samples five readings at the client's shared sampling settings.
+CANDIDATE_READINGS = 5
 # Option draws: the most probable option per question, then five random draws (seeds 1 to 5).
 OPTION_DRAWS = 6
 
@@ -16,17 +16,18 @@ OPTION_DRAWS = 6
 JSON_TOKENS = 1024
 
 
-def proposals(client, path, prompt):
-    """Ask client about picture path with prompt once per seed. Yield raw, scene, reason and seed.
+def proposals(client, path, prompt, position):
+    """Ask client about picture path with prompt CANDIDATE_READINGS times, reading k at position (which names the
+    stage) with reading k. Yield raw, scene and reason in reading order.
 
     Client errors propagate. Malformed replies carry a reason."""
-    def ask(seed):
-        """Return the decoded candidate for seed. Client errors propagate."""
-        raw = client.text(prompt, image=path, seed=seed,
+    def ask(reading):
+        """Return the decoded candidate of one reading. Client errors propagate."""
+        raw = client.text(prompt, image=path, position=dict(position, reading=reading),
                           max_tokens=JSON_TOKENS, response_format={"type": "json_object"})
-        return dict(parse_reply(raw), seed=seed)
+        return parse_reply(raw)
 
-    yield from ordered_map(client, ask, CANDIDATE_SEEDS)
+    yield from ordered_map(client, ask, range(CANDIDATE_READINGS))
 
 
 def parse_reply(raw):
@@ -37,10 +38,10 @@ def parse_reply(raw):
         return dict(raw=raw, scene=None, reason="invalid JSON")
 
 
-def score_options(client, prompt, options, image, *, coverage=False):
-    """Ask client to score options for prompt and image. Return options, probabilities
-    and, when coverage is requested, covered. Client errors propagate."""
-    result = client.score_options(prompt, options, image=image, rotations=OPTION_ROTATIONS)
+def score_options(client, prompt, options, image, *, position, coverage=False):
+    """Ask client to score options for prompt and image at position (which names the stage). Return options,
+    probabilities and, when coverage is requested, covered. Client errors propagate."""
+    result = client.score_options(prompt, options, image=image, position=position, rotations=OPTION_ROTATIONS)
     scores = dict(options=options, probabilities=result.probs)
     if coverage:
         scores["covered"] = result.covered

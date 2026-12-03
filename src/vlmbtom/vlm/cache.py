@@ -1,4 +1,7 @@
-"""Disk cache for VLM responses: one SQLite file, keyed by a request hash."""
+"""Disk cache for VLM replies: one SQLite file, keyed by model, run, position and request.
+
+A stored reply answers only the same ask of the same run, that is, a resumed run.
+"""
 
 import hashlib
 import json
@@ -7,27 +10,24 @@ import time
 from pathlib import Path
 
 
-def request_key(model_id: str, body: dict) -> str:
-    """Return the SHA-256 hex digest of model_id and request body.
+def request_key(model_id: str, run: str, position: dict, body: dict) -> str:
+    """Return the SHA-256 hex digest of model_id, run name, position and request body as sorted-key JSON.
 
     Raises TypeError or ValueError if the inputs cannot be serialized as JSON.
 
     The body includes base64 image data, so a changed image changes the key.
     """
-    blob = json.dumps([model_id, body], sort_keys=True, ensure_ascii=False)
+    blob = json.dumps([model_id, run, position, body], sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
 class ResponseCache:
-    """Open the SQLite response store at path. readonly requires an existing database.
+    """Open or create the SQLite response store at path.
 
     Returns a cache handle. Raises OSError creating directories or sqlite3.Error
     opening the database or initializing its table.
     """
-    def __init__(self, path: Path, readonly: bool):
-        if readonly:
-            self._db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
-            return
+    def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.execute(

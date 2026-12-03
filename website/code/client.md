@@ -4,7 +4,7 @@ Set `VLM_BASE_URL` to the API base URL of your hosted endpoint or GPU server and
 
 ## Requests
 
-`VLMClient.chat` posts the model from `VLMClient.model_id` and the messages to `/chat/completions`. Every request carries the sampling settings below, at the top level of the body; a call that sets one of them raises an error before anything is sent. The other defaults are `seed=0` and `enable_thinking=False`; repeated samples pass their own seed. Thinking calls set `enable_thinking=True` and supply a top-level `thinking_budget`.
+`VLMClient.chat` posts the model from `VLMClient.model_id` and the messages to `/chat/completions`. Every request carries the sampling settings below, at the top level of the body; a call that sets one of them raises an error before anything is sent. Each request is asked at a position of a run and carries the seed `request_seed(run, position)` ([runs and the reply cache](#runs-positions-and-the-reply-cache)); a call that passes a seed is refused. `enable_thinking` defaults to `False`; thinking calls set it to `True` and supply a top-level `thinking_budget`.
 
 | Field (`SAMPLING_PARAMETERS`) | Value |
 | --- | --- |
@@ -25,19 +25,54 @@ The saved notes on the service's API do not document `top_p`, `top_k`, `min_p`, 
 
 For each rotation, the client takes the highest returned probability for each option letter after trimming whitespace. Letters absent from the five alternatives share the remaining probability equally, each capped at the smallest returned probability, and the result is marked not covered with the missing option names. The client normalizes within each rotation, restores the original order and averages. Zero total option weight raises an error. The service returns at most five alternatives, so an answer with more than five options is never covered. Answers to participant questions that are not covered are missing and counted, never filled; the fixed scene readers use the shared estimate (the `baker1` object crops have seven labels). With `bound_missing=True`, used by the key-step questions, each missing letter instead takes the smallest returned probability (the fifth best), its upper bound. The service documentation does not say whether the returned log-probabilities are taken before or after temperature, `top_p` and `top_k`.
 
-## Pictures and cached replies
+## Pictures
 
 Each picture carries `min_pixels` equal to `VLM_IMAGE_MIN_TOKENS × 1024`. When this minimum exceeds 2,621,440 pixels, the client also sets `max_pixels` to that minimum. General client usage counters use the provider’s counts and default to zero for absent fields.
 
-`request_key` hashes the configured model and complete request body as sorted-key JSON with SHA-256. Changing the prompt, image bytes, pixel limits, sampling settings, seed or thinking controls changes the key. `ResponseCache.put` preserves the first SQLite reply for each key. `ResponseCache.get` reads it on replay.
+## Runs, positions and the reply cache
 
-Identical requests to the same model ID can share a cached reply across endpoints and accounts. Choose separate `VLM_CACHE` paths for independent deployments.
+The reply cache only resumes a crashed run. It never answers another run or another position, and nothing replays stored replies.
 
-`ordered_map` runs independent calls side by side up to the client's concurrency limit and returns results in input order. Simultaneous identical requests share a reply. Cache-only replay reads sequentially. A missing reply raises MissingCachedRequest.
+| Item | Rule |
+| --- | --- |
+| Run | `VLMClient(run=...)`, from the command's `--run NAME` (default: a new name from the date, time and process id, `YYYY-MM-DD-HHMMSS-<pid>`, such as `2026-12-02-153012-48213`, so two processes started in the same second never share a run). `chat` refuses a client without a run. `check_api` takes no `--run`: its probe goes through `_request` with no run, seed or cache rows (its client opens the cache file but reads or writes no rows). |
+| Position | Passed to `chat`, `text`, `json` and `score_options`: a dict of JSON values with `stage`, the purpose of the ask, and every index that tells it from the stage's other asks. Each call site sets it; threads do not change it. `score_options` adds `option_order`; a retried ask carries its `attempt`. |
+| Errors | `PositionError` stops the command: no run, a position without `stage` or not JSON, a position this client already asked, or a seed passed by the caller. It is not a `ValueError`, so no handler of invalid replies takes it. |
+| Seed | `request_seed(run, position)`: SHA-256 of `[run, position]` as sorted-key JSON, first 8 bytes, modulo 2^31, so 0 to 2,147,483,647, the service's published seed range [0, 2^31−1] ([chat completions reference](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions)). Another run or position gives another seed unless the 31-bit values collide; a resumed run gets the same seed. |
+| Cache key | `request_key`: SHA-256 of `[model, run, position, body]` as sorted-key JSON; the prompt, image bytes, pixel limits, sampling settings and thinking controls are in the body. `ResponseCache.put` keeps the first reply per key. |
+| Resume | The same command with the same `--run`: an answered position takes its stored reply; every other ask, and a changed request at an answered position, is sent. |
+| Transport failure | Nothing is stored, so a resumed run sends the request again. |
+| Older rows | Rows stored before runs were named, failure rows included, stay in the file; no key reaches them. |
+
+| `stage` | Command | Other indices |
+| --- | --- | --- |
+| `format_proposal` | `run_task` | task, trial, format, attempt 0–2 |
+| `format_reading` | `run_task` | task, format, trial, reading 0–2, attempt 1–2 |
+| `reading_rating` | `run_task`, rating-agreement ablation | task, format, trial, reading 0–2, question, option_order |
+| `baseline_rating` | `run_task` | task, trial, input, question, option_order |
+| `states` | `infer_mental_states` | task, trial, attempt |
+| `key_steps` | `infer_mental_states` | task, trial, format, reading, attempt |
+| `key_step_likelihood` | `infer_mental_states` | task, trial, format, reading, state, key_step, option_order |
+| `rule_check` | `infer_mental_states` | task, trial, request `rules`, attempt; or task, trial, format, reading, request `answers`, attempt |
+| `picture_agreement` | `infer_mental_states` | task, trial, format, reading, attempt |
+| `whole_reading_match` | `infer_mental_states` | task, trial, format, reading, option_order |
+| The check's name (four predictive checks) | `infer_mental_states` | task, trial, format, reading, step (per step), request `prediction` or `comparison`, attempt |
+| `object_label`, `eating` | `read_scenes baker1` | task, trial, object (from 1) or start and end, option_order |
+| `path_reading` | `read_scenes baker2` | task, trial, reading 0–4 |
+| `object_label`, `arrow_choice` | `read_scenes aboody1` | task, trial, object (`object_label` only, from 1), option_order |
+| `region_reading` | `read_scenes aboody2` | task, trial, reading 0–4 |
+| `pointer`, `colour`, `panel`, `held_box` | `read_scenes wu1`, `wu2` | task, trial; `pointer`: frame 0, index 0–4; `colour`: index, player, option_order; `panel`: frame; `held_box`: frame, box, cell, option_order |
+
+| Index | Meaning |
+| --- | --- |
+| `reading` (`run_task`, `infer_mental_states`) | The reading's own index in `run_task`, 0–2, dropped readings counted. `infer_mental_states` asks only about valid readings and keeps that index; it saves the same index as `reading_index` in failure records, `source.reading` in `states.json` and `reading` in `dropped_reading` records. |
+| `attempt` | From 1 in `format_reading`, as the saved `selected_attempt`; from 0 in every other stage. |
+
+`ordered_map` runs independent calls side by side up to the client's concurrency limit and returns results in input order.
 
 | Usage accounting | Behavior |
 | --- | --- |
-| Accounting | Replies retain `usage.prompt_tokens_details.cached_tokens`. The summary includes replayed usage in `cached_tokens` and counts only fresh replies in `live_tokens`. |
+| Accounting | Totals include replies taken from the cache on resume; `live_tokens` counts only replies this client received. `cached_tokens` is the service-reported cached input (`usage.prompt_tokens_details.cached_tokens`). `transport_failures` counts the requests that failed every attempt, by reason. |
 
 [Connection, picture and cache settings](../setup.md)
 
@@ -54,6 +89,10 @@ Identical requests to the same model ID can share a cached reply across endpoint
 | Any other `URLError` reason (connection refused, name resolution, a failed certificate check) | `ConnectionError` "VLM server not reachable": the command stops. Check connectivity and the configured endpoint. |
 | Any other network error raised directly, such as `ConnectionAbortedError` or `http.client.BadStatusLine` | Raised with its own type: the command stops |
 
-Transport attempts send the same request, `TRANSPORT_ATTEMPTS` (3) in all, whatever their mix. A wait is 1 second after the first failed attempt and 2 seconds after the second. When all three fail, the client raises `TransportFailure`, whose reason names each failure, such as `HTTP 500 from the service` or `connection dropped (SSLError)`, and holds no HTTP detail, key, service URL or host. The cache records the failure, so a cache-only replay raises it again. The caller counts the item as missing and never shows the failure to the model as a fault.
+Transport attempts send the same request, `TRANSPORT_ATTEMPTS` (3) in all, whatever their mix. A wait is 1 second after the first failed attempt and 2 seconds after the second. When all three fail, the client raises `TransportFailure`, whose reason names each failure, such as `HTTP 500 from the service` or `connection dropped (SSLError)`, and holds no HTTP detail, key, service URL or host. Nothing is stored, so a resumed run sends the request again; the client counts the failure by reason in `stats.transport_failures`. In `run_task` and `infer_mental_states` the caller counts the item as missing and never shows the failure to the model as a fault; `read_scenes` stops.
 
-Frame preflight collects missing orders before stopping. Direct diagnostics exclude printed live_tokens and separate baseline-client counters. cached_tokens counts server-reported cached input, including replayed usage. A live run sends a request with a recorded transport failure again; a reply it receives then takes precedence on replay.
+| Command | Transport failures saved |
+| --- | --- |
+| `run_task` | The request count, the token totals without `live_tokens` and `transport_failures`, under `requests` in `diagnostics.json`. |
+| `infer_mental_states` | `transport_failures` under `requests` in `mental_states/diagnostics.json`, beside the failure records under `failures`. |
+| `read_scenes` | None: it stops at the first transport failure and does not write `reading/diagnostics.json`. Resume it with the same `--run`. |

@@ -102,18 +102,20 @@ def check_answers(reply, count):
     return answers
 
 
-def describe_and_compare(client, prefix, record, candidate, shown, noun, start, asked, compared):
-    """Ask for a description of each picture asked, then whether the pictures compared (inputs.Stimulus) match them.
-    Return the descriptions and answers, and the error or None."""
+def describe_and_compare(client, prefix, record, candidate, shown, noun, start, asked, compared, position):
+    """Ask for a description of each picture asked, then whether the pictures compared (inputs.Stimulus) match them,
+    at position with request "prediction" and "comparison". Return the descriptions and answers, and the error or
+    None."""
     descriptions, error = thinking_json(
         client, prediction_prompt(prefix, record, candidate, shown.frame_count, noun, start, asked), ("descriptions",),
         PREDICTION_THINKING_BUDGET, lambda reply: check_descriptions(reply, asked), "description",
-        PREDICTION_REPLY_TOKENS)
+        PREDICTION_REPLY_TOKENS, position=dict(position, request="prediction"))
     if descriptions is None:
         return dict(descriptions=None, answers=None, error=error)
     answers, error = thinking_json(
         client, comparison_prompt(prefix, compared, descriptions), ("answers",), COMPARISON_THINKING_BUDGET,
-        lambda reply: check_answers(reply, len(descriptions)), "comparison", COMPARISON_REPLY_TOKENS)
+        lambda reply: check_answers(reply, len(descriptions)), "comparison", COMPARISON_REPLY_TOKENS,
+        position=dict(position, request="comparison"))
     return dict(descriptions=descriptions, answers=answers, error=error)
 
 
@@ -122,10 +124,11 @@ def _not_applicable(record, candidate, pictures):
     return None if agents else NO_AGENT_ENTRY
 
 
-def check_trials(client, check, ids, headers, stimuli, environments, records, formats, noun, failures):
+def check_trials(client, check, ids, headers, stimuli, environments, records, indices, formats, noun, failures,
+                 position):
     """Run the free-text predictive check named check (PER_STEP or ROLLED_FORWARD) with
     structured_predictive_check.run_trials. Return one record per trial: by format, each reading's descriptions and
     answers (per step: one item per step) with v (the number of "no") and n (of described pictures), or the reason
     it has none."""
     return run_trials(client, check, check == PER_STEP, describe_and_compare, _not_applicable, ids, headers, stimuli,
-                      environments, records, formats, noun, failures)
+                      environments, records, indices, formats, noun, failures, position)

@@ -4,6 +4,7 @@ import argparse
 from importlib import import_module
 import json
 
+from vlmbtom.commands import add_run_option, start_run
 from vlmbtom.results import run_folder, save
 from vlmbtom.scene_reading.records import collect
 from vlmbtom.scene_reading.rules import RULES, RejectedReading, episode_scene
@@ -24,7 +25,7 @@ def read_wu(task, client, folder):
     number = int(task[-1])
     data = wu.load(task)
     records, definitions = wu.trials(number)
-    episodes = reader.read_trials(client, records, folder)
+    episodes = reader.read_trials(client, records, folder, dict(task=task))
     # The checker compares episodes in their saved JSON form.
     pixel_check.compare(number, folder.parent, records, json.loads(json.dumps(episodes)), definitions)
     return data, episodes
@@ -66,18 +67,18 @@ def main():
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", choices=TASKS)
-    parser.add_argument("--cache-only", action="store_true")
+    add_run_option(parser)
     args = parser.parse_args()
-    client = VLMClient(cache_only=args.cache_only)
+    client = VLMClient(run=args.run)
     folder = run_folder(args.task, client.model_id) / "reading"
-    print(client.settings.banner(folder), flush=True)
+    start_run(folder, args.run)
     with collect_missing_options() as missing:
         if args.task in WU_TASKS:
             data, episodes = read_wu(args.task, client, folder)
         else:
             package = import_module("vlmbtom.scene_reading." + args.task)
             data = package.load(args.task)
-            collect(package, data, client, folder)
+            collect(package, data, client, folder, dict(task=args.task))
             episodes = None
     rejected = rejected_readings(args.task, data, folder, episodes)
     totals = {name: value for name, value in vars(client.stats).items() if name in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "image_tokens", "cached_tokens")}

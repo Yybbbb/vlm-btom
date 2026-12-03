@@ -13,7 +13,7 @@ from PIL import Image
 from ...results import save
 from ...tasks.wu_frames import with_paths
 from ...vlm.client import OPTION_ROTATIONS, VLMClient, ordered_map
-from ..sampling import CANDIDATE_SEEDS
+from ..sampling import CANDIDATE_READINGS
 from . import grid
 from . import panel
 from . import pointing
@@ -27,15 +27,19 @@ POINTER_JSON_TOKENS = 256
 
 
 class ReadingRequests:
-    """Log requests for one trial using the client's existing message builders."""
+    """Log requests for one trial using the client's existing message builders.
+
+    A request is asked at position (the task) with the current context: the trial, the stage and its location.
+    """
 
     text = VLMClient.text
 
-    def __init__(self, client, log, number):
-        """Bind client and log to trial number and initialize diagnostic records."""
+    def __init__(self, client, log, number, position):
+        """Bind client and log to trial number and position and initialize diagnostic records."""
         self.number = number
         self.client = client
         self.log = log
+        self.position = position
         self.context = dict(trial=number)
         self.failures = []
         self.uncovered = 0
@@ -54,12 +58,12 @@ class ReadingRequests:
         self.failures.append(issue)
         self.event(**issue)
 
-    def chat(self, messages, **params):
-        """Send messages with params through the supplied client and return its logged reply."""
+    def chat(self, messages, *, position, **params):
+        """Send messages with params at position through the supplied client and return its logged reply."""
         stats = self.client.stats
         hits = stats.cache_hits
         seconds = stats.seconds
-        reply = self.client.chat(messages, **params)
+        reply = self.client.chat(messages, position=position, **params)
         cached, elapsed = (self.client.last_request if isinstance(self.client, VLMClient)
                            else (stats.cache_hits > hits, stats.seconds - seconds))
         self.event(
@@ -71,26 +75,27 @@ class ReadingRequests:
         return reply
 
     def read_json(self, prompt, path, **params):
-        """Ask prompt about image path with sampling params. Return parsed JSON and any error."""
+        """Ask prompt about image path with params at the current context. Return parsed JSON and any error."""
         try:
-            return VLMClient.json(self, prompt, image=path, **params), None
+            return VLMClient.json(self, prompt, image=path, position=dict(self.position, **self.context), **params), None
         except ValueError as error:
             return None, str(error)
 
     def score(self, prompt, options, crop):
         """Return probabilities for prompt and options on crop, averaged over both orders."""
-        scores = VLMClient.score_options(self, prompt, options, image=crop, rotations=OPTION_ROTATIONS)
+        scores = VLMClient.score_options(self, prompt, options, image=crop, position=dict(self.position, **self.context),
+                                         rotations=OPTION_ROTATIONS)
         self.uncovered += int(not scores.covered)
         self.event(option_mass=scores.mass, covered=scores.covered)
         return scores.probs
 
 
-def _candidate(requests, path, dimensions, walls, patches, seed):
-    """Read path with requests at seed. Return the scene and pointer pair, reconstruction error and rejection
-    reason after tracking patches and checking movement within dimensions and walls.
+def _candidate(requests, path, dimensions, walls, patches):
+    """Read path with requests in their current context. Return the scene and pointer pair, reconstruction error
+    and rejection reason after tracking patches and checking movement within dimensions and walls.
     """
     pointer, reason = requests.read_json(
-        pointing.prompt(dimensions), path, max_tokens=POINTER_JSON_TOKENS, seed=seed
+        pointing.prompt(dimensions), path, max_tokens=POINTER_JSON_TOKENS
     )
     reason = reason or pointing.validate(pointer, dimensions)
     if reason:
@@ -138,10 +143,10 @@ def _select_candidate(requests, path, dimensions, walls, patches):
     best_error = float("inf")
     best = None
     reasons = []
-    for index, seed in enumerate(CANDIDATE_SEEDS):
+    for index in range(CANDIDATE_READINGS):
         requests.stage("pointer", frame=0, index=index)
         candidate, error, reason = _candidate(
-            requests, path, dimensions, walls, patches, seed
+            requests, path, dimensions, walls, patches
         )
         if reason:
             requests.failure("rejected_candidate", reason, index=index)
@@ -188,8 +193,8 @@ def _held_boxes(requests, scene, lines, paths, crop, display):
     """
     for index, (path, positions) in enumerate(zip(paths, scene["frames"], strict=True)):
         with Image.open(path) as image:
-            for cell in positions["boxes"]:
-                requests.stage("held_box", frame=index, cell=cell)
+            for box, cell in enumerate(positions["boxes"]):
+                requests.stage("held_box", frame=index, box=box, cell=cell)
                 panel.save_crop(image.crop(panel.rectangle(lines, cell)), crop)
                 if requests.score(panel.HELD_BOX, ["Yes", "No"], crop)[0] > OPTION_MAJORITY:
                     display[index]["held"].append(cell)
@@ -227,9 +232,9 @@ def _read_trial(requests, paths, crop):
     )
 
 
-def read_trials(client, trials, out_dir):
-    """Read trials in order with client. Checkpoint episodes and failure counts under out_dir
-    and return episodes keyed by trial number.
+def read_trials(client, trials, out_dir, position):
+    """Read trials in order with client, asking at position (the task). Checkpoint episodes and failure counts under
+    out_dir and return episodes keyed by trial number.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -246,11 +251,11 @@ def read_trials(client, trials, out_dir):
             directory.mkdir()
             path = directory / "requests.jsonl"
             with path.open("w") as stream:
-                requests = ReadingRequests(client, stream, number)
+                requests = ReadingRequests(client, stream, number, position)
                 episode = _read_trial(requests, trial["frames"], directory / "crop.png")
             return number, episode, path
 
-        width = client.settings.concurrency if isinstance(client, VLMClient) and not client.cache_only else 1
+        width = client.settings.concurrency if isinstance(client, VLMClient) else 1
         remaining = iter(trials)
         seen = set()
         while batch := list(islice(remaining, width)):

@@ -2,7 +2,7 @@
 
 | Baseline | Inputs |
 | --- | --- |
-| `forced_choice` (VLM alone) | The VLM-alone baseline: every frame and the question picture, answered from stored replies unless `run_task --send-baseline-requests`. With the rating-agreement ablation, the same forced choice also rates each valid reading's text. |
+| `forced_choice` (VLM alone) | The VLM-alone baseline: every frame and the question picture, sent by `run_task --send-baseline-requests`. With the rating-agreement ablation, the same forced choice also rates each valid reading's text. |
 | `constant` (Random) | The proposal's floor, with no request: each question's scale midpoint, or 1/n for each of the n questions of a distribution group. Summaries label it Random (constant). |
 
 Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format readings. The inference summary reports point estimates and finite trial–question counts. Bootstrap intervals accompany estimates in `metrics.json`. [Inference inputs](bayesian-inference.md)

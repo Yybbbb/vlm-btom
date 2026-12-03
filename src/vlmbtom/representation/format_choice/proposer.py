@@ -287,8 +287,11 @@ def invalid_constant(token):
     raise ValueError(f"invalid JSON numeric literal: {token}")
 
 
-def propose(client, form, prefix, questions, shown, banned):
-    """Ask for one format, correcting faults of the reply up to PROPOSAL_ATTEMPTS. Return the candidate (or None) and details."""
+def propose(client, form, prefix, questions, shown, banned, position):
+    """Ask for one format, correcting faults of the reply up to PROPOSAL_ATTEMPTS. Return the candidate (or None) and details.
+
+    Attempt k is the stage "format_proposal" at position (task and trial) with format form and attempt k.
+    """
     prompt = proposal_prompt(form, prefix, questions, banned, shown)
     attempts = []
     best = None
@@ -298,7 +301,9 @@ def propose(client, form, prefix, questions, shown, banned):
         raw = None
         candidate = None
         try:
-            raw = client.text(prompt, enable_thinking=True, thinking_budget=PROPOSAL_THINKING_BUDGET, max_tokens=PROPOSAL_OUTPUT_TOKENS)
+            raw = client.text(prompt, position=dict(position, stage="format_proposal", format=form, attempt=attempt),
+                              enable_thinking=True, thinking_budget=PROPOSAL_THINKING_BUDGET,
+                              max_tokens=PROPOSAL_OUTPUT_TOKENS)
         except TransportFailure as error:
             # A transport failure is no fault of the reply, so no correction is requested.
             attempts.append(dict(reason=f"transport failure: {error}", removed=[]))

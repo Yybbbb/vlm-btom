@@ -1,12 +1,12 @@
-"""Cached access to VLM chat completions."""
+"""VLM chat completions, each asked at a named position of a named run; the reply cache answers only a resumed run."""
 import base64
+import hashlib
 import http.client
 from io import BytesIO
 import json
 import math
 import ssl
 from concurrent.futures import ThreadPoolExecutor
-from weakref import WeakValueDictionary
 from threading import Lock, BoundedSemaphore, local
 import string
 import time
@@ -42,13 +42,15 @@ SERVER_ERROR_STATUSES = (500, 502, 503, 504)
 # ssl.SSLError counts except a failed certificate check.
 DROPPED_CONNECTION_ERRORS = (ssl.SSLError, ConnectionResetError, BrokenPipeError,
                              http.client.RemoteDisconnected, http.client.IncompleteRead)
-TRANSPORT_FAILURE_PREFIX = "transport-failure/"
 # Convert the configured image token minimum into a pixel bound.
 PIXELS_PER_TOKEN = 32**2
 TOP_LOGPROBS = 5
 # The owner's sampling settings (2026-12-01), sent with every request under these field names; no call changes them.
 SAMPLING_PARAMETERS = dict(temperature=0.7, top_p=0.8, top_k=20, min_p=0, presence_penalty=1.5, repetition_penalty=1.0)
-DEFAULT_SEED = 0
+# Each request's seed comes from its run name and position and lies from 0 to 2**31 - 1, the service's published seed
+# range [0, 2^31−1]: https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions and
+# https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions
+SEED_RANGE = 2**31
 DEFAULT_THINKING = False
 JSON_OUTPUT_TOKENS = 1024
 MIN_OPTIONS = 2
@@ -174,10 +176,9 @@ def message_content(prompt, image=None) -> list[dict]:
 def ordered_map(client, function, items):
     """Apply function to items using client's available workers. Return results in input order.
 
-    Cache-only clients and stand-ins run serially. Exceptions from function propagate.
-    Nested calls share the same worker allowance.
+    Stand-ins run serially. Exceptions from function propagate. Nested calls share the same worker allowance.
     """
-    if not isinstance(client, VLMClient) or client.cache_only:
+    if not isinstance(client, VLMClient):
         return list(map(function, items))
     items = list(items)
     collected = _missing_option_calls.get()
@@ -234,14 +235,28 @@ def _wait_before_resend(failed_attempts: int) -> None:
         time.sleep(2 ** (failed_attempts - 1))
 
 
-class MissingCachedRequest(RuntimeError):
-    """A cache-only lookup has no response for the request body."""
+def request_seed(run: str, position: dict) -> int:
+    """Return the service seed of the ask at position in run: SHA-256 of both as sorted-key JSON, modulo SEED_RANGE.
+
+    Another run or position gives another seed unless the 31-bit values collide. Raises TypeError if position cannot
+    be serialized as JSON.
+    """
+    blob = json.dumps([run, position], sort_keys=True, ensure_ascii=False)
+    return int.from_bytes(hashlib.sha256(blob.encode()).digest()[:8], "big") % SEED_RANGE
 
 
 class TransportFailure(RuntimeError):
     """A request timed out, was aborted by the service, met a server error or lost its connection on every attempt.
 
-    The cache records it for replays.
+    Nothing is stored, so a resumed run sends it again.
+    """
+
+
+class PositionError(Exception):
+    """A request without a run name, at a position that is not a JSON dict naming its stage, at a position already asked
+    in the run, or with its own seed.
+
+    A mistake in the calling code that stops the command; not a ValueError, so no handler of invalid replies takes it.
     """
 
 
@@ -261,13 +276,15 @@ class OptionScores:
 
 @dataclass
 class Stats:
-    """Construct usage totals from calls attempted, cache_hits, elapsed time for successful HTTP requests including retries, prompt_tokens and completion_tokens consumed.
+    """Construct usage totals from calls attempted, cache_hits, elapsed time for successful HTTP requests including retries, prompt_tokens and completion_tokens consumed,
+    and transport_failures, the requests that failed every transport attempt, counted by reason.
     All counters default to zero. Construction performs no I/O or validation.
     """
     live_tokens: dict[str, int] = field(default_factory=dict)
     image_tokens: int = 0
     reasoning_tokens: int = 0
     rate_limit_retries: int = 0
+    transport_failures: dict[str, int] = field(default_factory=dict)
     calls: int = 0
     cache_hits: int = 0
     seconds: float = 0.0
@@ -281,29 +298,30 @@ class Stats:
             f"{self.seconds:.1f}s elapsed HTTP request time, "
             f"{self.prompt_tokens} prompt + {self.completion_tokens} completion tokens, "
             f"including {self.cached_tokens} service-cached input tokens, {self.image_tokens} image and {self.reasoning_tokens} reasoning tokens, "
-            f"{self.rate_limit_retries} rate-limit retries, live token usage {self.live_tokens}"
+            f"{self.rate_limit_retries} rate-limit retries, transport failures {self.transport_failures}, "
+            f"live token usage {self.live_tokens}"
         )
 
 
 @dataclass
 class VLMClient:
-    """Construct a chat client using settings and accumulating usage in stats.
+    """Construct a chat client for the run named run, using settings and accumulating usage in stats.
 
-    cache_only opens the cache read-only and rejects completion misses.
+    Without a run (the connectivity probe, which sends through _request alone) chat refuses.
     Defaults load settings and start fresh counters. Construction propagates
     configuration errors, directory OSError and SQLite database errors.
     """
     settings: Settings = field(default_factory=load_settings)
     stats: Stats = field(default_factory=Stats)
-    cache_only: bool = False
+    run: str | None = None
 
     def __post_init__(self):
         if self.settings.concurrency < 1:
             raise ValueError("VLM_CONCURRENCY must be positive")
-        self._cache = ResponseCache(self.settings.cache_path, readonly=self.cache_only)
+        self._cache = ResponseCache(self.settings.cache_path)
         self._lock = Lock()
         self._last = local()
-        self._pending = WeakValueDictionary()
+        self._asked = set()
         self._workers = BoundedSemaphore(max(0, self.settings.concurrency - 1))
         self._slots = BoundedSemaphore(self.settings.concurrency)
 
@@ -380,21 +398,33 @@ class VLMClient:
         return self._last.request
 
     # ---- core call ----------------------------------------------------------
-    def chat(self, messages: list[dict], **params) -> dict:
-        """Return the decoded completion for messages and request overrides params.
+    def chat(self, messages: list[dict], *, position: dict, **params) -> dict:
+        """Return the decoded completion for messages, asked at position in this client's run, with request overrides params.
 
-        Raises ConnectionError for an unreachable server, TransportFailure when every attempt
-        timed out, was aborted by the service, met a server error or lost its connection,
-        RuntimeError for other HTTP rejection or cache-only miss, ValueError for invalid JSON,
-        TypeError for unserializable parameters and sqlite3.Error on cache failure.
+        position names the stage that asks and every index that tells this ask from the others of its stage: a dict
+        with "stage" and JSON values. Within one run no two asks share a position. The request carries the seed
+        request_seed(run, position). A stored reply is returned only for the same model, run, position and body,
+        which happens only when a run is resumed; any other ask is sent and its reply stored.
 
-        Every request carries SAMPLING_PARAMETERS; params that set one of them raise ValueError.
-        For repeated samples pass a distinct seed per sample: the seed is part of the cache key,
-        so each sample is cached separately.
+        Raises PositionError without a run, for a position that is not a JSON dict naming its stage or that this
+        client asked before, or for params that set the seed; ValueError for params that set a sampling parameter;
+        ConnectionError for an unreachable server, TransportFailure when every attempt timed out, was aborted by the
+        service, met a server error or lost its connection, RuntimeError for other HTTP rejection, ValueError for
+        invalid JSON, TypeError for unserializable parameters and sqlite3.Error on cache failure.
         """
+        if self.run is None:
+            raise PositionError("a request needs a run name")
+        if not isinstance(position, dict) or "stage" not in position:
+            raise PositionError(f"a position is a dict naming its stage, received {position!r}")
+        try:
+            asked = json.dumps(position, sort_keys=True, ensure_ascii=False)
+        except TypeError as error:
+            raise PositionError(f"a position holds JSON values, received {position!r}") from error
         fixed = sorted(SAMPLING_PARAMETERS.keys() & params.keys())
         if fixed:
             raise ValueError(f"sampling parameters are the same for every request: {', '.join(fixed)}")
+        if "seed" in params:
+            raise PositionError("the seed comes from the run name and the position")
         pixels = self.settings.image_min_tokens * PIXELS_PER_TOKEN
         size = {"min_pixels": pixels}
         if pixels > EXPLICIT_MAX_PIXELS_THRESHOLD:
@@ -406,72 +436,68 @@ class VLMClient:
                 content = [dict(part, **size)
                            if part.get("type") == "image_url" else part for part in content]
             sized.append(dict(message, content=content))
-        body = dict(model=self.model_id, messages=sized, **SAMPLING_PARAMETERS, seed=DEFAULT_SEED, enable_thinking=DEFAULT_THINKING)
+        body = dict(model=self.model_id, messages=sized, **SAMPLING_PARAMETERS, seed=request_seed(self.run, position),
+                    enable_thinking=DEFAULT_THINKING)
         body.update(params)
-        key = request_key(self.model_id, body)
+        key = request_key(self.model_id, self.run, position, body)
         with self._lock:
+            if asked in self._asked:
+                raise PositionError(f"position asked twice in run {self.run}: {asked}")
+            self._asked.add(asked)
             self.stats.calls += 1
-            gate = self._pending.setdefault(key, Lock())
-        with gate:
-            with self._lock:
-                out = self._cache.get(key)
-                if out is not None:
-                    self.stats.cache_hits += 1
-            cached = out is not None
-            elapsed = 0.0
-            if not cached:
-                if self.cache_only:
+            out = self._cache.get(key)
+            if out is not None:
+                self.stats.cache_hits += 1
+        cached = out is not None
+        elapsed = 0.0
+        if not cached:
+            with self._slots:
+                start = time.monotonic()
+                try:
+                    out = self._request("/chat/completions", body)
+                except TransportFailure as error:
                     with self._lock:
-                        failure = self._cache.get(TRANSPORT_FAILURE_PREFIX + key)
-                    if failure is not None:
-                        raise TransportFailure(failure["reason"])
-                    raise MissingCachedRequest(f"Missing cached request {key}")
-                with self._slots:
-                    start = time.monotonic()
-                    try:
-                        out = self._request("/chat/completions", body)
-                    except TransportFailure as error:
-                        with self._lock:
-                            self._cache.put(TRANSPORT_FAILURE_PREFIX + key, self.model_id, dict(reason=str(error)))
-                        raise
-                with self._lock:
-                    elapsed = time.monotonic() - start
-                    self.stats.seconds += elapsed
-                    self._cache.put(key, self.model_id, out)
-                    out = self._cache.get(key)
-            self._last.request = cached, elapsed
-            usage = out.get("usage", {})
-            counts = dict(prompt_tokens=usage.get("prompt_tokens", 0),
-                          completion_tokens=usage.get("completion_tokens", 0),
-                          cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
-                          image_tokens=(usage.get("prompt_tokens_details") or {}).get("image_tokens", 0),
-                          reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0))
+                        reason = str(error)
+                        self.stats.transport_failures[reason] = self.stats.transport_failures.get(reason, 0) + 1
+                    raise
             with self._lock:
-                for name, value in counts.items():
-                    setattr(self.stats, name, getattr(self.stats, name) + value)
-                    if not cached:
-                        self.stats.live_tokens[name] = self.stats.live_tokens.get(name, 0) + value
-            return out
+                elapsed = time.monotonic() - start
+                self.stats.seconds += elapsed
+                self._cache.put(key, self.model_id, out)
+                out = self._cache.get(key)
+        self._last.request = cached, elapsed
+        usage = out.get("usage", {})
+        counts = dict(prompt_tokens=usage.get("prompt_tokens", 0),
+                      completion_tokens=usage.get("completion_tokens", 0),
+                      cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+                      image_tokens=(usage.get("prompt_tokens_details") or {}).get("image_tokens", 0),
+                      reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0))
+        with self._lock:
+            for name, value in counts.items():
+                setattr(self.stats, name, getattr(self.stats, name) + value)
+                if not cached:
+                    self.stats.live_tokens[name] = self.stats.live_tokens.get(name, 0) + value
+        return out
 
     # ---- conveniences -------------------------------------------------------
-    def text(self, prompt: str, image=None, **params) -> str:
-        """Return assistant text for prompt, optional image path(s) and chat params.
+    def text(self, prompt: str, image=None, *, position: dict, **params) -> str:
+        """Return assistant text for prompt, optional image path(s) and chat params, asked at position.
 
         Propagates chat and image_part errors and KeyError or IndexError for malformed replies.
         """
         out = self.chat(
-            [{"role": "user", "content": message_content(prompt, image)}], **params
+            [{"role": "user", "content": message_content(prompt, image)}], position=position, **params
         )
         return out["choices"][0]["message"]["content"]
 
-    def json(self, prompt: str, image=None, **params) -> dict:
-        """Return decoded JSON for prompt, optional image path(s) and chat params.
+    def json(self, prompt: str, image=None, *, position: dict, **params) -> dict:
+        """Return decoded JSON for prompt, optional image path(s) and chat params, asked at position.
 
         Propagates text errors and raises ValueError for invalid JSON.
         """
         params.setdefault("max_tokens", JSON_OUTPUT_TOKENS)
         raw = self.text(
-            prompt, image, response_format={"type": "json_object"}, **params
+            prompt, image, position=position, response_format={"type": "json_object"}, **params
         )
         try:
             return json.loads(raw)
@@ -479,9 +505,11 @@ class VLMClient:
             raise ValueError(f"model did not return valid JSON: {raw[:200]!r}") from e
 
     def score_options(
-        self, question, options: list[str], image=None, *, rotations: int, bound_missing: bool = False
+        self, question, options: list[str], image=None, *, position: dict, rotations: int, bound_missing: bool = False
     ) -> OptionScores:
         """Score question (text, or text and Picture pieces) against options, with optional image path(s) and rotations cyclic orders.
+
+        Order k is asked at position with option_order k.
 
         For each order, use the best first-token log probability for each stripped
         letter. Divide residual mass equally among missing letters, capping each
@@ -505,8 +533,9 @@ class VLMClient:
         masses = []
         missing_options = []
 
-        def score_order(order):
+        def score_order(job):
             """Score one rotation. Return indices, raw weights, mass and missing names. Chat errors propagate."""
+            rotation, order = job
             listing = "\n".join(
                 f"{label}. {options[index]}" for label, index in zip(labels, order)
             )
@@ -517,6 +546,7 @@ class VLMClient:
                     {"role": "system", "content": LETTER_ONLY},
                     {"role": "user", "content": message_content(prompt, image)},
                 ],
+                position=dict(position, option_order=rotation),
                 max_tokens=OPTION_OUTPUT_TOKENS,
                 logprobs=True,
                 top_logprobs=TOP_LOGPROBS,
@@ -547,7 +577,7 @@ class VLMClient:
                 raise OptionScoringError("No probability mass available for any option")
             return order, weights, mass, names
 
-        for order, weights, mass, names in ordered_map(self, score_order, orders):
+        for order, weights, mass, names in ordered_map(self, score_order, list(enumerate(orders))):
             missing_options.append(names)
             masses.append(mass)
             for index, weight in zip(order, weights):

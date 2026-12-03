@@ -69,16 +69,18 @@ def check_reply(reply, candidate, moves, pictures):
     return sorted(checked, key=lambda step: step["picture"]), list(dict.fromkeys(revealing))
 
 
-def request_steps(client, prefix, text, candidate, agent, moves, pictures):
+def request_steps(client, prefix, text, candidate, agent, moves, pictures, position):
     """Ask for the key steps of one reading text after the instruction text prefix.
 
-    pictures counts the trial's frames. Return (steps, revealing names) and an error or None.
+    pictures counts the trial's frames. The request is the stage "key_steps" at position (task, trial, format and
+    reading). Return (steps, revealing names) and an error or None.
     """
     numbering = SINGLE_PICTURE if pictures == 1 else SEVERAL_PICTURES.format(last=pictures - 1)
     prompt = join(prefix, text + KEY_STEPS.format(
         agent=agent, moves="\n".join(f"- {move}" for move in moves), pictures=numbering))
     return thinking_json(client, prompt, REPLY_KEYS, KEY_STEPS_THINKING_BUDGET,
-                         lambda reply: check_reply(reply, candidate, moves, pictures), "key-step")
+                         lambda reply: check_reply(reply, candidate, moves, pictures), "key-step",
+                         position=dict(position, stage="key_steps"))
 
 
 def situation(record, candidate, stimulus, agent, picture, pictures, revealing):
@@ -88,8 +90,11 @@ def situation(record, candidate, stimulus, agent, picture, pictures, revealing):
     return before_picture(record, candidate, stimulus, picture, pictures, revealing)
 
 
-def score_reading(client, prefix, reading, states, agent, stimulus, pictures, failures):
+def score_reading(client, prefix, reading, states, agent, stimulus, pictures, failures, position):
     """Score each state against each key step of one reading. Return the reading's likelihood record.
+
+    State s against key step k is the stage "key_step_likelihood" at position (task, trial, format and reading)
+    with state s and key_step k.
 
     reading holds weight, record, candidate, and either steps and revealing or the error of its
     key-step reply. The likelihood of a state is the product of the probabilities of the moves made.
@@ -113,14 +118,17 @@ def score_reading(client, prefix, reading, states, agent, stimulus, pictures, fa
         return record
 
     def score(job):
-        state, step = job
-        question = join(prefix, step["situation"] + STEP_QUESTION.format(state=state["state"], agent=agent))
+        s, k = job
+        step = steps[k]
+        question = join(prefix, step["situation"] + STEP_QUESTION.format(state=states[s]["state"], agent=agent))
         try:
-            return client.score_options(question, step["options"], rotations=OPTION_ROTATIONS, bound_missing=True), None
+            return client.score_options(question, step["options"],
+                                        position=dict(position, stage="key_step_likelihood", state=s, key_step=k),
+                                        rotations=OPTION_ROTATIONS, bound_missing=True), None
         except TransportFailure as error:
             return None, str(error)
 
-    jobs = [(state, step) for state in states for step in steps]
+    jobs = [(s, k) for s in range(len(states)) for k in range(len(steps))]
     results = iter(ordered_map(client, score, jobs))
     for step in steps:
         step["probabilities"], step["bounded"] = [], []
@@ -158,20 +166,23 @@ def score_reading(client, prefix, reading, states, agent, stimulus, pictures, fa
     return record
 
 
-def rate(client, prefix, readings, states, agent, stimulus, pictures, failures):
+def rate(client, prefix, readings, states, agent, stimulus, pictures, failures, position):
     """Score the readings of one format and mix their posteriors with their weights.
 
-    states is one joint group of state records. Return the model list used by Bayes: one group
-    with its reading records, mixed posterior and P(a | R), the weighted mean marginal likelihood.
+    states is one joint group of state records; each reading carries reading_index, its index in run_task, and is
+    scored at position (task, trial and format) with that reading, which also names it in failures. Return the model
+    list used by Bayes: one group with its reading records, mixed posterior and P(a | R), the weighted mean marginal
+    likelihood.
     """
     def score(reading):
         issues = []
-        return score_reading(client, prefix, reading, states, agent, stimulus, pictures, issues), issues
+        return score_reading(client, prefix, reading, states, agent, stimulus, pictures, issues,
+                             dict(position, reading=reading["reading_index"])), issues
 
     records = []
-    for index, (record, issues) in enumerate(ordered_map(client, score, readings)):
+    for reading, (record, issues) in zip(readings, ordered_map(client, score, readings), strict=True):
         records.append(record)
-        failures.extend(dict(issue, reading_index=index) for issue in issues)
+        failures.extend(dict(issue, reading_index=reading["reading_index"]) for issue in issues)
     return mixed(records)
 
 

@@ -26,8 +26,11 @@ EGG_OPTIONS = ('An egg', 'Something else')
 CHOICE_OPTIONS = ('Left', 'Right')
 
 
-def classify(client, path, image, axes, objects, directory):
-    """Save context crops and score their object labels and the arrow's field choice."""
+def classify(client, path, image, axes, objects, directory, position):
+    """Save context crops and score their object labels and the arrow's field choice.
+
+    Object i's label is the stage "object_label" at position (task and trial) with object i (from 1); the field
+    choice is the stage "arrow_choice"."""
     def classify_object(item):
         """Return box and scores for indexed object item. Image and client errors propagate."""
         i, obj = item
@@ -37,11 +40,13 @@ def classify(client, path, image, axes, objects, directory):
         target = directory / f'{path.stem}_crop_{i}.png'
         crop.resize((CROP_SIDE, CROP_SIDE), Image.Resampling.BICUBIC).save(target)
         question, options = (RING, list(RING_OPTIONS)) if obj['closed'] else (EGG, list(EGG_OPTIONS))
-        result = score_options(client, question, options, target, coverage=True)
+        result = score_options(client, question, options, target, coverage=True,
+                               position=dict(position, stage="object_label", object=i))
         return dict(box=box, **result)
 
     scores = ordered_map(client, classify_object, enumerate(objects, 1))
-    choice = score_options(client, CHOICE, list(CHOICE_OPTIONS), path, coverage=True)
+    choice = score_options(client, CHOICE, list(CHOICE_OPTIONS), path, coverage=True,
+                           position=dict(position, stage="arrow_choice"))
     return dict(objects=scores, choice=choice['probabilities'], choice_covered=choice['covered'])
 
 

@@ -40,22 +40,26 @@ For a pilot, give both commands the same `--trials ID ...`; inference then reads
 | --- | --- |
 | `README.md` | Describes the shared folder |
 | `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
-| `cache/vlm_replies.sqlite` | `.cache/vlm_replies.sqlite` |
 
-With the reply cache in place, the commands below repeat a run without sending requests.
+The reply cache, `.cache/vlm_replies.sqlite` (`VLM_CACHE`), is local and only resumes a crashed run; replies stored before runs were named (`--run`) answer nothing. It never answers another run or another position, and no command replays stored replies.
 
-## Cache-only replay
+## Resume a crashed run
 
-Use the matching task data and a reply database containing all requests for the selected model and options, including both frame-baseline orders. Every request carries the client's sampling settings, so replies stored under other settings are not reused.
+| Step | What happens |
+| --- | --- |
+| Start | `read_scenes`, `run_task` and `infer_mental_states` take `--run NAME`, by default a new name from the date, time and process id (`YYYY-MM-DD-HHMMSS-<pid>`), so two commands started in the same second never share a run. At start, each prints `Run NAME. To resume it after a crash, run the same command again with --run NAME` and no settings line (model, host or output folder), and saves `run.json`, holding the name, in its output folder. `check_api` takes no `--run` and prints its model and host line. |
+| Resume | Run the same command, task and options with `--run NAME`. Answered asks take their stored replies; the others are sent, those that failed every transport attempt included. |
+| Sent afresh | Another run name, another position, or a changed request at a position. |
 
 ```sh
-uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --cache-only
-uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-only
+uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --send-baseline-requests --run 2026-12-02-153012-48213
 ```
+
+The VLM-alone baseline comes from `run_task --send-baseline-requests` or from a saved ratings file (`infer_mental_states --ratings-file`), never from stored replies.
 
 ## Output files
 
-Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `outputs/models/<model>/<task>/`. `run_task` with `--trials` places all artifacts under `subsets/<selection hash>/`; inference with `--trials` reads that subset and writes under its destination directory.
+Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `outputs/models/<model>/<task>/`. `run_task` with `--trials` places all artifacts under `subsets/<selection hash>/`; inference with `--trials` reads that subset and writes under its destination directory. Each command that sends requests also saves `run.json`, its run name, in its output folder: `reading/` for `read_scenes`, the task folder (or its subset) for `run_task`, once its trial IDs are checked, `mental_states/` (or its subset) for inference. A later run in the same output folder overwrites `run.json`.
 
 ### Fixed scene readers: Aboody and Baker
 
@@ -70,7 +74,7 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 | Path | Contents |
 | --- | --- |
 | `reading/episodes.json`, `reading/summary.json` | Episodes hold selected geometry and per-frame display readings. Inspect `failures` and `no_scene_reason` for rejected candidates. The summary counts completed trials and failures. |
-| `reading/reading_log.jsonl` | Request events contain parameters, reply, cache status and elapsed time. Option-score events report `option_mass` and `covered` after their requests. Selection and failure events identify decisions and reasons. |
+| `reading/reading_log.jsonl` | Request events contain parameters, reply, cache status (true only on resume) and elapsed time. Option-score events report `option_mass` and `covered` after their requests. Selection and failure events identify decisions and reasons. |
 
 ### Wu pixel checker
 
@@ -84,9 +88,9 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 | --- | --- |
 | `texts.json` | Instructions, queries, optional groups, Wu’s displayed wording and each food-truck trial's own questions (`trial_questions`), which the baseline asks. |
 | `representation/format_choice.json` | Readings per form, trial IDs, accepted formats and proposal attempts. |
-| `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | Trial-aligned readings with seed, faults, record and text by form (with the rating-agreement ablation, also each reading's rating), plus aggregate quality and coverage. |
+| `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | Trial-aligned readings with faults, record and text by form (with the rating-agreement ablation, also each reading's rating), plus aggregate quality and coverage. |
 | `representation/format_choice_rating_agreement.json` | Rating-agreement ablation only. Per trial: each format's mean rating, the reference and its source, usefulness, cost and value per format, and the chosen format. |
-| `ratings.json`, `diagnostics.json`, `summary.md` | Trial IDs and the VLM-alone series `frames/forced_choice`, failures and main-client usage, and its scores. Scalar answers use participant scales and distribution answers are probabilities. |
+| `ratings.json`, `diagnostics.json`, `summary.md` | Trial IDs and the VLM-alone series `frames/forced_choice`, failures and client usage with transport failures by reason, and its scores. Scalar answers use participant scales and distribution answers are probabilities. |
 
 ### Mental-state inference
 
@@ -95,7 +99,7 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 | `mental_states/states.json` | Per trial: its environment, the reading it came from, the names left out of it, and its states with priors and answers. |
 | `mental_states/likelihoods.json` | Per format and trial: each reading's key steps with their situation, options and per-state probabilities, its likelihood and posterior, and the format's posterior and P(a ∣ R). |
 | `mental_states/value.json` | Per trial and format: P(a ∣ R), entry count C(R), and for each λ the value V(R), the renormalized exp(V(R)) and the best format. |
-| `mental_states/{ratings,coverage,diagnostics}.json` | Predictions in trial order (`frames/forced_choice` copied from `run_task`), unavailable formats by trial, and failure details. |
+| `mental_states/{ratings,coverage,diagnostics}.json` | Predictions in trial order (`frames/forced_choice` copied from `run_task`), unavailable formats by trial, and failure details (`failures`) with the client's transport failures by reason (`requests`). |
 | `mental_states/sharpness.json` | `fitted_gamma` ablation only: each row's fitted γ in trial order. |
 | `mental_states/rule_check.json` | `rule_check` ablation only. Per trial: its rules, and per format each reading's yes/no answers with v ("no") and n, or the reason it has none. |
 | `mental_states/picture_agreement.json` | `picture_agreement` ablation only. Per trial and format: each reading's claims and yes/no answers with v ("no") and n, or the reason it has none. |
@@ -121,11 +125,11 @@ Run each module with `uv run --no-sync python -m vlmbtom.commands.<command>`. Al
 
 | Command | Options and defaults |
 | --- | --- |
-| `check_api` | No task or options beyond help. |
+| `check_api` | No task or options beyond help, and no `--run`. Its probe reads and writes no reply cache rows. |
 | `build_aboody_tasks` | Default converts both experiments. `--check-pictures` checks every converted egg picture against its scene instead. |
 | `build_baker_tasks` | Builds both tasks. Internal `--read-mat` starts the conversion worker with the data-build group. |
-| `read_scenes TASK` | Fixed scene readers, separate from the model. `wu1`, `wu2`, `aboody1`, `aboody2`, `baker1`, `baker2`. `--cache-only` reuses replies. |
-| `run_task TASK` | `--cache-only` requires cached replies. `--send-baseline-requests` allows fresh VLM-alone requests unless replaying. `--trials ID ...` selects known trial IDs (default all trials). `--validity-only` requires `--trials` and runs only proposals and readings. `--ablations rating_agreement` also rates the readings and saves the rating-agreement choice. |
-| `infer_mental_states TASK` | Not for `baker2`. `--candidates` takes one or more of positions, grid, scene_graph, predicates, everything (default all). `--ablations` takes one or more of equal_mixing, rating_agreement, rule_check, picture_agreement, whole_reading_match, structured_predictive_check_per_step, structured_predictive_check_rolled_forward, free_text_predictive_check_per_step, free_text_predictive_check_rolled_forward, behaviour_explanation, fitted_gamma (default none; the four predictive checks are refused for `aboody1` and `aboody2`). `--cache-only` requires cached replies. `--trials ID ...` selects known trial IDs and reads the matching `run_task --trials` subset. `--output-dir` defaults to `mental_states` under the run. `--ratings-file` defaults to the run's `ratings.json`. |
+| `read_scenes TASK` | Fixed scene readers, separate from the model. `wu1`, `wu2`, `aboody1`, `aboody2`, `baker1`, `baker2`. `--run NAME` names the run ([resume](#resume-a-crashed-run)). |
+| `run_task TASK` | `--run NAME` names the run. `--send-baseline-requests` sends the VLM-alone baseline and is required unless `--validity-only`. `--trials ID ...` selects known trial IDs (default all trials). `--validity-only` requires `--trials` and runs only proposals and readings. `--ablations rating_agreement` also rates the readings and saves the rating-agreement choice. |
+| `infer_mental_states TASK` | Not for `baker2`. `--candidates` takes one or more of positions, grid, scene_graph, predicates, everything (default all). `--ablations` takes one or more of equal_mixing, rating_agreement, rule_check, picture_agreement, whole_reading_match, structured_predictive_check_per_step, structured_predictive_check_rolled_forward, free_text_predictive_check_per_step, free_text_predictive_check_rolled_forward, behaviour_explanation, fitted_gamma (default none; the four predictive checks are refused for `aboody1` and `aboody2`). `--run NAME` names the run. `--trials ID ...` selects known trial IDs and reads the matching `run_task --trials` subset. `--output-dir` defaults to `mental_states` under the run. `--ratings-file` defaults to the run's `ratings.json`. |
 
 `run_task` accepts all six task IDs.

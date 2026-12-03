@@ -44,10 +44,12 @@ def reconstruction_error(source, scene):
         return rgb_error(source, drawing)
 
 
-def read(client, shown, image, layout, introductory):
-    """Score numbered-cell replies on the shared sampling schedule and return the selected scene or failure."""
+def read(client, shown, image, layout, introductory, position):
+    """Score numbered-cell replies on the shared sampling schedule and return the selected scene or failure.
+
+    The replies are the stage "path_reading" at position (task and trial)."""
     candidates = []
-    for reply in proposals(client, shown, PROMPT):
+    for reply in proposals(client, shown, PROMPT, dict(position, stage="path_reading")):
         reason = reply["reason"]
         scene = None
         if reason is None:

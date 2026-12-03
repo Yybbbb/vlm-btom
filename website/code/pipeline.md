@@ -42,9 +42,9 @@ flowchart TB
 
 | Stage | What happens |
 | --- | --- |
-| VLM alone | Forced choice on every frame and the question picture, after the instructions with their pictures; each trial's questions as participants saw them (food trucks: worded for the trial's student). Answered from stored replies unless `--send-baseline-requests`. |
+| VLM alone | Forced choice on every frame and the question picture, after the instructions with their pictures; each trial's questions as participants saw them (food trucks: worded for the trial's student). Sent by `run_task --send-baseline-requests` and saved in `ratings.json`; inference reads that file or `--ratings-file`. |
 | Propose (0) | One thinking request per format and trial, with structural correction up to three attempts. |
-| Read (1) | Three readings per format and trial (seeds 0–2), each validated. |
+| Read (1) | Three readings per format and trial (0–2), each validated. |
 | Rating agreement (ablation) | Only with `--ablations rating_agreement`: rate every valid reading by forced choice and save each trial's chosen format. |
 
 `vlmbtom.commands.infer_mental_states`

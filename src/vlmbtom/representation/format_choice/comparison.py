@@ -152,19 +152,21 @@ def reading_request(candidate, count, caption=None, question_picture=False):
     return prompt, slots
 
 
-def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rating=None):
-    """Read k samples per trial (seeds 0 to k - 1). stimuli holds each trial's labelled pictures (inputs.Stimulus).
+def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rating=None, *, position):
+    """Read k readings per trial (0 to k - 1). stimuli holds each trial's labelled pictures (inputs.Stimulus).
 
-    A reading request carries reading_prefix (the instruction text), the trial's pictures and the format.
+    A reading request carries reading_prefix (the instruction text), the trial's pictures and the format; attempt a
+    of reading r is the stage "format_reading" at position (task and format) with the trial, reading r and attempt a.
     rating, for the rating-agreement format choice only, is (prefix, questions): each valid reading's text
     is then rated on the participant questions after prefix (the instructions with their pictures), with
-    the question picture where there is one.
+    the question picture where there is one, as the stage "reading_rating" with the trial and reading.
 
     A transport failure leaves the sample without a reading; it is not shown to the model as a fault.
     Return the rows (trial id and its readings) and the issues by trial.
     """
     def sample(job):
-        index, seed = job
+        index, reading = job
+        where = dict(position, trial=trials[index]["id"], reading=reading)
         candidate = candidates[index]
         shown = stimuli[index]
         count = shown.frame_count
@@ -178,7 +180,8 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
         for attempt in range(1, READING_ATTEMPTS + 1):
             notes = []
             try:
-                record = validate(client.json(prompt, seed=seed, **params), candidate, count, notes)
+                record = validate(client.json(prompt, position=dict(where, stage="format_reading", attempt=attempt),
+                                              **params), candidate, count, notes)
                 has_observation = any(map(observed, record.values()))
                 if has_observation:
                     best, selected_attempt = record, attempt
@@ -202,25 +205,27 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
             faults.append(fault)
             prompt = join(prompt, "\nRevise the reading using the supplied stimulus and template. Return the complete JSON object. Fault: " + fault)
         if best is None:
-            return dict(seed=seed, faults=faults, record=None, diagnostics=diagnostics)
+            return dict(faults=faults, record=None, diagnostics=diagnostics)
         text = render(best, candidate, stimulus)
-        result = dict(seed=seed, faults=faults, selected_attempt=selected_attempt, record=best, text=text,
+        result = dict(faults=faults, selected_attempt=selected_attempt, record=best, text=text,
                       diagnostics=diagnostics)
         if rating is not None:
             prefix, questions = rating
             issues = []
-            result.update(rating=forced_choice.rate(client, prefix, *with_question(shown, text), questions, issues),
+            result.update(rating=forced_choice.rate(client, prefix, *with_question(shown, text), questions, issues,
+                                                    dict(where, stage="reading_rating")),
                           issues=issues)
         return result
 
-    jobs = [(i, seed) for i, candidate in enumerate(candidates) if candidate for seed in range(k)]
+    jobs = [(i, reading) for i, candidate in enumerate(candidates) if candidate for reading in range(k)]
     samples = dict(zip(jobs, ordered_map(client, sample, jobs), strict=True))
     rows, failures = [], []
     for i, trial in enumerate(trials):
-        readings = [samples[i, seed] for seed in range(k)] if candidates[i] else []
+        readings = [samples[i, reading] for reading in range(k)] if candidates[i] else []
         rows.append(dict(id=trial["id"], readings=readings))
         issues = [issue for s in readings for issue in s.get("issues", [])]
-        issues.extend(dict(kind="dropped_reading", seed=s["seed"], reason=s["faults"]) for s in readings if s["record"] is None)
+        issues.extend(dict(kind="dropped_reading", reading=reading, reason=s["faults"])
+                      for reading, s in enumerate(readings) if s["record"] is None)
         failures.extend(dict(issue, trial=trial["id"]) for issue in issues)
     return rows, failures
 

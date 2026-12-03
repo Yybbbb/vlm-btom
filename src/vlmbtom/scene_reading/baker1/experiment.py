@@ -10,6 +10,6 @@ from ..records import no_context as context
 ARM = "candidate_crops"
 
 
-def read_trial(client, images, directory, _context):
-    """Read object crops and track the student across the ordered campus frames."""
-    return read(client, images, directory)
+def read_trial(client, images, directory, _context, position):
+    """Read object crops and track the student across the ordered campus frames, asking at position (task and trial)."""
+    return read(client, images, directory, position)

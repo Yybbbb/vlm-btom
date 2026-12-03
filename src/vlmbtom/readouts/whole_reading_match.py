@@ -19,12 +19,14 @@ def match_question(prefix, shown, text):
     return join(prefix, shown.parts, shown.caption + "\n\n" + text + "\n\n" + QUESTION)
 
 
-def check_trials(client, ids, headers, stimuli, environments, readings, failures):
-    """Ask the whole-reading match of every reading of every trial with an environment.
+def check_trials(client, ids, headers, stimuli, environments, readings, indices, failures, position):
+    """Ask the whole-reading match of every reading of every trial with an environment, as the stage
+    "whole_reading_match" at position (the task) with each trial and reading.
 
     headers hold the instruction text, stimuli the trial's pictures (inputs.Stimulus), environments the trial's
-    environment (None without one: its readings are not asked about) and readings the reading texts by format. Return
-    one record per trial: by format, each reading's P(Yes), or None with the reason. Readings without P(Yes) (a
+    environment (None without one: its readings are not asked about), readings the reading texts by format and
+    indices each reading's index in run_task by format (its position's reading and its reading_index in failures).
+    Return one record per trial: by format, each reading's P(Yes), or None with the reason. Readings without P(Yes) (a
     transport failure, or a letter missing from the top log-probabilities) are recorded in failures
     (invalid_whole_reading_match).
     """
@@ -35,6 +37,8 @@ def check_trials(client, ids, headers, stimuli, environments, readings, failures
         i, name, j = job
         try:
             scores = client.score_options(match_question(headers[i], stimuli[i], readings[i][name][j]), list(OPTIONS),
+                                          position=dict(position, stage="whole_reading_match", trial=ids[i],
+                                                        format=name, reading=indices[i][name][j]),
                                           rotations=OPTION_ROTATIONS)
         except TransportFailure as error:
             return None, dict(reason=f"transport failure: {error}")
@@ -54,8 +58,8 @@ def check_trials(client, ids, headers, stimuli, environments, readings, failures
                     continue
                 p_yes, issue = replies[i, name, j]
                 if issue is not None:
-                    failures.append(dict(kind="invalid_whole_reading_match", trial=t, candidate=name, reading_index=j,
-                                         **issue))
+                    failures.append(dict(kind="invalid_whole_reading_match", trial=t, candidate=name,
+                                         reading_index=indices[i][name][j], **issue))
                 checked[name].append(dict(p_yes=p_yes, error=None if issue is None else issue["reason"]))
         results.append(dict(id=t, readings=checked))
     return results

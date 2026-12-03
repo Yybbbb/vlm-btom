@@ -18,7 +18,7 @@
 | `src/vlmbtom/representation/` | Format proposals and readings (components 0–1), the rating-agreement ablation, and each task's agent and moves. |
 | `src/vlmbtom/readouts/` | The VLM-alone forced choice, states and priors, key-step likelihoods and Bayes, and the reading-weight ablations (rule check, picture agreement, whole-reading match, structured and free-text predictive checks, reweighting). |
 | `src/vlmbtom/evaluation/` | Compare ratings with participant responses. |
-| `src/vlmbtom/vlm/` | Send requests to the model and reuse matching replies from SQLite. |
+| `src/vlmbtom/vlm/` | Send requests to the model, each at a named position of a named run; the SQLite reply cache only resumes a crashed run. |
 | `src/vlmbtom/commands/` | Task runs, scene reading, data conversion and API checks |
 | `data/external/` | Source materials and participant records |
 | `outputs/tasks/` | Converted Aboody and Baker datasets |
@@ -56,10 +56,10 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 
 | Operation | Protocol |
 | --- | --- |
-| Sampling | Every request: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty 1.0. Seed 0 unless stated. |
-| format_choice | Proposal thinking/output 8,000/12,000, up to three attempts. Readings: seeds 0–2, output max(3,000, 512 + 16 × slots). |
+| Sampling | Every request: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty 1.0. Seed from the run name and position. |
+| format_choice | Proposal thinking/output 8,000/12,000, up to three attempts. Readings: three (0–2), output max(3,000, 512 + 16 × slots). |
 | Bayes | State thinking/output 8,000/8,000, per trial. Key steps 3,000/3,256. Key-step likelihood: one token, two option orders. λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}. Rule check (ablation): rules and check thinking/output 8,000/8,256; picture agreement (ablation) 8,000/8,256; predictive checks (ablations, structured and free text): prediction 8,000/12,000, comparison 8,000/8,256, free-text descriptions of at most 60 words; ε ∈ {0.5, 0.1, 0.01}. Whole-reading match (ablation): one token, two option orders. |
-| Fixed readers | Seeds 0–4, or argmax labels plus five sampled draws. |
+| Fixed readers | Five readings (0–4), or argmax labels plus five sampled draws. |
 | Wu | Pointer/panel output 256/100. Player and box crops 320 × 320. Wall darkness and binary majority cutoffs 0.5. Glyph distance < 0.55. |
 | Aboody | Egg crops 448 × 448 with half-cell padding, minimum component 12 pixels. Pirate object fill threshold 0.07. |
 | Baker | Campus crops add a third-cell margin and enlarge 3×. Tracking requires half the patch pixels to match. Hall refinement allows 16 expansions. |

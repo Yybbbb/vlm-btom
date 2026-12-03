@@ -101,23 +101,27 @@ def check_prompt(rules, text, pictures):
     return text + SEVERAL_CHECK.format(rules=listed, last=pictures - 1, before=pictures - 2)
 
 
-def request_rules(client, prefix, environment, pictures):
-    """Ask for the rules of one trial. Return the rules and an error or None."""
+def request_rules(client, prefix, environment, pictures, position):
+    """Ask for the rules of one trial at position (task and trial). Return the rules and an error or None."""
     return thinking_json(client, rules_prompt(prefix, environment, pictures), ("rules",), RULE_CHECK_THINKING_BUDGET,
-                         check_rules, "rules")
+                         check_rules, "rules", position=dict(position, stage="rule_check", request="rules"))
 
 
-def request_check(client, rules, text, pictures):
-    """Ask for one reading's answers to the rules. Return the answers and an error or None."""
+def request_check(client, rules, text, pictures, position):
+    """Ask for one reading's answers to the rules at position (task, trial, format and reading). Return the answers
+    and an error or None."""
     return thinking_json(client, check_prompt(rules, text, pictures), ("answers",) if pictures == 1 else ("steps",),
-                         RULE_CHECK_THINKING_BUDGET, lambda reply: check_answers(reply, rules, pictures), "rule-check")
+                         RULE_CHECK_THINKING_BUDGET, lambda reply: check_answers(reply, rules, pictures), "rule-check",
+                         position=dict(position, stage="rule_check", request="answers"))
 
 
-def check_trials(client, ids, headers, environments, readings, pictures, failures):
-    """Run the rule check on every trial with an environment and every reading of it.
+def check_trials(client, ids, headers, environments, readings, indices, pictures, failures, position):
+    """Run the rule check on every trial with an environment and every reading of it, at position (the task) with
+    each trial and reading.
 
     headers hold the instruction text, environments the trial's environment (None without one), readings the
-    reading texts by format, pictures the number of pictures. Return one record per trial: its rules (or None)
+    reading texts by format, indices each reading's index in run_task by format (its position's reading and its
+    reading_index in failures), pictures the number of pictures. Return one record per trial: its rules (or None)
     with the reason, and by format each reading's answers with v (the number of "no") and n (of answers), or
     the reason it has none. Trials without rules (no_rules) and readings without answers (invalid_rule_check)
     are recorded in failures.
@@ -125,11 +129,12 @@ def check_trials(client, ids, headers, environments, readings, pictures, failure
     def rules_of(i):
         if environments[i] is None:
             return None, "the trial has no environment"
-        return request_rules(client, headers[i], environments[i], pictures[i])
+        return request_rules(client, headers[i], environments[i], pictures[i], dict(position, trial=ids[i]))
 
     def check(job):
         i, name, j = job
-        return request_check(client, rules[i][0], readings[i][name][j], pictures[i])
+        return request_check(client, rules[i][0], readings[i][name][j], pictures[i],
+                             dict(position, trial=ids[i], format=name, reading=indices[i][name][j]))
 
     rules = ordered_map(client, rules_of, range(len(ids)))
     jobs = [(i, name, j) for i, (found, _) in enumerate(rules) if found is not None
@@ -146,8 +151,8 @@ def check_trials(client, ids, headers, environments, readings, pictures, failure
                 answers, reason = replies[i, name, j] if found is not None else (None, "the trial has no rules")
                 if answers is None:
                     if found is not None:
-                        failures.append(dict(kind="invalid_rule_check", trial=t, candidate=name, reading_index=j,
-                                             reason=reason))
+                        failures.append(dict(kind="invalid_rule_check", trial=t, candidate=name,
+                                             reading_index=indices[i][name][j], reason=reason))
                     checked[name].append(dict(answers=None, error=reason, broken=None, answered=None))
                     continue
                 flat = answers if pictures[i] == 1 else [answer for step in answers for answer in step]

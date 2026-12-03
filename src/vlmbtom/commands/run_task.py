@@ -2,7 +2,6 @@
 
 import argparse
 from collections import Counter
-import json
 from typing import NamedTuple
 from types import ModuleType
 
@@ -25,7 +24,8 @@ from vlmbtom.results import rating_agreement_file, save, save_text, run_folder, 
 from vlmbtom.tasks import aboody
 from vlmbtom.tasks import baker
 from vlmbtom.tasks import wu
-from vlmbtom.vlm.client import OPTION_ROTATIONS, MissingCachedRequest, VLMClient, join, option_orders, ordered_map
+from vlmbtom.commands import add_run_option, start_run
+from vlmbtom.vlm.client import ordered_map
 
 class TaskConfig(NamedTuple):
     """Configure a task with its loader and representation modules and prompt introduction."""
@@ -49,22 +49,6 @@ BASELINE = "frames/forced_choice"
 RATINGS_NOTE = "Ratings on the participant response scale."
 
 
-def missing_baseline(client, data, config, prefix, trial_questions):
-    """Check both orders independently so every missing baseline key is reported."""
-    missing = []
-    for trial, questions in zip(data["trials"], trial_questions, strict=True):
-        shown = stimulus(trial, config.representation)
-        if shown.caption is None:
-            continue
-        for question, options, tags, _ in questions:
-            for order in option_orders(options, OPTION_ROTATIONS):
-                try:
-                    client.score_options(join(prefix, shown.parts, shown.caption + "\n\n" + question), order, rotations=1)
-                except MissingCachedRequest:
-                    missing.append(dict(trial=trial["id"], question=tags, order=order))
-    return missing
-
-
 def instruction_header(data, introduction, *, with_pictures):
     """Return the task instructions as the shared prompt prefix.
 
@@ -80,23 +64,29 @@ def missing_counts(ratings):
     return {key: sum(any(value is None for value in row.values()) for row in rows) for key, rows in ratings.items()}
 
 
-def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity_only=False, ablations=()):
+def run(task, run_name, send_baseline_requests=False, trial_ids=None, validity_only=False, ablations=()):
     """Rate the trial pictures of task directly (the VLM-alone baseline), then propose each trial's formats
-    (component 0) and read the trial into each (component 1), on every trial of the task or on trial_ids.
+    (component 0) and read the trial into each (component 1), on every trial of the task or on trial_ids, as the
+    run named run_name.
 
-    Without send_baseline_requests the baseline is answered from stored replies only.
+    The baseline is rated only with send_baseline_requests, which is required unless validity_only; it is never
+    answered from stored replies (inference can take it from a saved ratings file, infer_mental_states --ratings-file).
     With "rating_agreement" in ablations, also rate every valid reading and save each trial's rating-agreement
     format choice (an ablation of component 0's value score). validity_only runs only the proposals and readings
     of the named trials and reports how many trials have no valid reading, without the human data.
-    Save artifacts and return None. Missing files, malformed records and cache misses propagate.
+    Once the trial IDs are checked, print the run name and save it (start_run). Save artifacts and return None.
+    Missing files and malformed records propagate.
     """
     if validity_only and trial_ids is None:
         raise ValueError("Validity checks require explicit trial IDs")
+    if not send_baseline_requests and not validity_only:
+        raise ValueError("Rating the VLM-alone baseline sends requests: give send_baseline_requests, or validity_only "
+                         "and the baseline from a saved ratings file")
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
         raise ValueError(f"Unknown ablations {sorted(unknown)}")
     start = monotonic()
-    client = LimitedClient(cache_only=cache_only)
+    client = LimitedClient(run=run_name)
     config = TASKS[task]
     module = config.representation
     out = trial_folder(run_folder(task, client.model_id), trial_ids)
@@ -108,6 +98,7 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
         if not trials or missing:
             raise ValueError(f"Unknown trial IDs: {sorted(missing)}")
         data = {**data, "trials": trials}
+    start_run(out, run_name)
     trials = data["trials"]
     prefix = instruction_header(data, config.introduction, with_pictures=True)
     model_prefix = instruction_header(data, config.introduction, with_pictures=False)
@@ -115,12 +106,6 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     questions = list(forced_choice.choices(data["queries"], data.get("groups", [])))
     # The VLM-alone baseline asks each trial's questions as participants saw them; the model's parts use the task's.
     baseline_questions = [forced_choice.trial_choices(data, trial) for trial in trials]
-    baseline = client
-    if not send_baseline_requests and not validity_only:
-        baseline = VLMClient(cache_only=True)
-        missing = missing_baseline(baseline, data, config, prefix, baseline_questions)
-        if missing:
-            raise RuntimeError(f"Missing {BASELINE} requests: " + json.dumps(missing))
     wording = {key: data[key] for key in ("instructions", "queries", "groups") if key in data}
     if task in ("wu1", "wu2"):
         wording["displayed"] = {row["id"]: row["displayed_query"] for row in trials}
@@ -136,7 +121,8 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
         i, form = job
         labels = question_labels(trials[i], data["queries"], questions)
         banned = answer_words(labels)
-        return propose(client, form, model_prefix, labels, stimuli[i], banned)
+        return propose(client, form, model_prefix, labels, stimuli[i], banned,
+                       position=dict(task=task, trial=trials[i]["id"]))
 
     jobs = [(i, form) for i in range(len(trials)) for form in CANDIDATES]
     banks = [{} for _ in trials]
@@ -153,8 +139,8 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     ratings = {}
     if not validity_only:
         frames = [{"frames": (shown.caption, shown.parts if shown.caption else None)} for shown in stimuli]
-        ratings = measure_inputs(baseline, forced_choice.rate, "forced_choice", prefix, baseline_questions, data,
-                                 frames, {"frames"}, failures)
+        ratings = measure_inputs(client, forced_choice.rate, "forced_choice", prefix, baseline_questions, data,
+                                 frames, {"frames"}, failures, position=dict(task=task, stage="baseline_rating"))
 
     rating_agreement = "rating_agreement" in ablations
     quality = {}
@@ -163,7 +149,8 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     for form in CANDIDATES:
         candidates = [bank.get(form) for bank in banks]
         rows, issues = formats.series(client, candidates, stimuli, trials, model_prefix, module.STIMULUS,
-                                      formats.READINGS_PER_FORM, (prefix, questions) if rating_agreement else None)
+                                      formats.READINGS_PER_FORM, (prefix, questions) if rating_agreement else None,
+                                      position=dict(task=task, format=form))
         valid_readings[form] = [any(s["record"] is not None for s in row["readings"]) for row in rows]
         if rating_agreement:
             format_ratings[form] = [formats.mean_rating(row) for row in rows]
@@ -189,8 +176,9 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
     counts = Counter()
     for issue in failures:
         counts[issue["kind"]] += issue.get("count", 1)
-    # Report the main client's reply counters. A separate cache-only baseline has its own counters.
-    usage = {key: value for key, value in vars(client.stats).items() if key == "calls" or key.endswith("_tokens") and key != "live_tokens"}
+    # Report the client's reply counters and its transport failures by reason.
+    usage = {key: value for key, value in vars(client.stats).items()
+             if key in ("calls", "transport_failures") or key.endswith("_tokens") and key != "live_tokens"}
     save(out / "diagnostics.json", dict(note=RATINGS_NOTE, counts=counts, failures=failures, requests=usage, trials_with_missing_answers=missing))
     if validity_only:
         summary = "| Format | Trials | Trials without a valid reading |\n| --- | --- | --- |\n"
@@ -216,8 +204,9 @@ def run(task, cache_only, send_baseline_requests=False, trial_ids=None, validity
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", choices=TASKS)
-    parser.add_argument("--cache-only", action="store_true")
-    parser.add_argument("--send-baseline-requests", action="store_true")
+    add_run_option(parser)
+    parser.add_argument("--send-baseline-requests", action="store_true",
+                        help="Rate the VLM-alone baseline (required unless --validity-only)")
     parser.add_argument("--trials", nargs="+", help="Only these trial IDs")
     parser.add_argument("--validity-only", action="store_true", help="Run only the named trials' format proposals and readings and report them")
     parser.add_argument("--ablations", nargs="+", choices=ABLATIONS, default=(),
@@ -225,11 +214,10 @@ def main():
     args = parser.parse_args()
     if args.validity_only and not args.trials:
         parser.error("--validity-only requires --trials")
-    from vlmbtom.config import load_settings
-    settings = load_settings()
-    folder = run_folder(args.task, settings.model)
-    print(settings.banner(trial_folder(folder, args.trials)), flush=True)
-    run(args.task, args.cache_only, args.send_baseline_requests, args.trials, args.validity_only, args.ablations)
+    if not args.send_baseline_requests and not args.validity_only:
+        parser.error("give --send-baseline-requests, or --validity-only and the baseline from a saved ratings file "
+                     "(infer_mental_states --ratings-file)")
+    run(args.task, args.run, args.send_baseline_requests, args.trials, args.validity_only, args.ablations)
 
 
 if __name__ == "__main__":

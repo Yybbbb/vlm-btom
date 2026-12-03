@@ -45,7 +45,11 @@ def rating_agreement_file(folder):
 
 
 def load_representations(folder, *, format_candidates):
-    """Load valid format readings, their records and formats, and rejected attempts by trial from a run folder."""
+    """Load valid format readings, their records, their reading indices and formats, and rejected attempts by trial
+    from a run folder.
+
+    A reading's index is its own in run_task (0 to k - 1, counting dropped readings), as in its requests' positions.
+    """
     representation = folder / "representation"
     folder = representation / "format_choice"
     formats = {row["id"]: row["candidates"]
@@ -58,12 +62,16 @@ def load_representations(folder, *, format_candidates):
             key = f"format_choice/{name}"
             samples = [s for s in row["readings"] if s["record"] is not None]
             trial.setdefault("dropped", {})[key] = [
-                dict(seed=s["seed"], faults=s["faults"]) for s in row["readings"] if s["record"] is None
+                dict(reading=reading, faults=s["faults"]) for reading, s in enumerate(row["readings"])
+                if s["record"] is None
             ]
             trial.setdefault("readings", {})[key] = [
                 sample["text"] for sample in samples
             ]
             trial.setdefault("records", {})[key] = [sample["record"] for sample in samples]
+            trial.setdefault("reading_indices", {})[key] = [
+                reading for reading, s in enumerate(row["readings"]) if s["record"] is not None
+            ]
             if name in formats[row["id"]]:
                 trial.setdefault("formats", {})[key] = formats[row["id"]][name]
     return trials

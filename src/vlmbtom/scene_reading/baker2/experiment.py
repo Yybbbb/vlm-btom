@@ -44,8 +44,8 @@ def context(data, metadata):
     raise ValueError("unknown cart availability instruction")
 
 
-def read_trial(client, images, directory, context):
-    """Label cells, read a path and refine it against the input picture."""
+def read_trial(client, images, directory, context, position):
+    """Label cells, read a path and refine it against the input picture, asking at position (task and trial)."""
     instruction_source, introductory = context
     path, = images
     with Image.open(path) as source:
@@ -58,7 +58,7 @@ def read_trial(client, images, directory, context):
     except (ValueError, OSError) as exc:
         reading = dict(scene=None, failure=str(exc))
     else:
-        reading = read(client, marked, image, layout, introductory)
+        reading = read(client, marked, image, layout, introductory, position)
     refined = refine(image, reading)
     return dict(refined, instruction_source=instruction_source, source_arm=SOURCE_ARM)
 

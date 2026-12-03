@@ -98,18 +98,21 @@ def check_answers(reply, count):
     return answers
 
 
-def request_agreement(client, prefix, shown, candidate, listed, named):
-    """Ask whether the pictures show each claim of one reading. Return the answers and an error or None."""
+def request_agreement(client, prefix, shown, candidate, listed, named, position):
+    """Ask whether the pictures show each claim of one reading, at position (task, trial, format and reading).
+    Return the answers and an error or None."""
     return thinking_json(client, agreement_prompt(prefix, shown, candidate, listed, named), ("answers",),
                          PICTURE_AGREEMENT_THINKING_BUDGET, lambda reply: check_answers(reply, len(listed)),
-                         "picture-agreement")
+                         "picture-agreement", position=dict(position, stage="picture_agreement"))
 
 
-def check_trials(client, ids, headers, stimuli, environments, records, formats, failures):
-    """Run picture agreement on every reading of every trial with an environment.
+def check_trials(client, ids, headers, stimuli, environments, records, indices, formats, failures, position):
+    """Run picture agreement on every reading of every trial with an environment, at position (the task) with each
+    trial and reading.
 
     headers hold the instruction text, stimuli the trial's pictures (inputs.Stimulus), environments the trial's
-    environment (None without one: its readings are not checked), records the reading records by format and formats
+    environment (None without one: its readings are not checked), records the reading records by format, indices
+    each reading's index in run_task by format (its position's reading and its reading_index in failures) and formats
     the format by name. Return one record per trial: by format, each reading's claims and answers with v (the number
     of "no") and n (of answers), or the reason it has none. A reading without a claim needs no request (v = n = 0).
     Readings without answers are recorded in failures (invalid_picture_agreement).
@@ -122,7 +125,8 @@ def check_trials(client, ids, headers, stimuli, environments, records, formats, 
         listed, named = claims(records[i][name][j], formats[i][name], stimuli[i].frame_count)
         if not listed:
             return listed, ([], None)
-        return listed, request_agreement(client, headers[i], stimuli[i], formats[i][name], listed, named)
+        return listed, request_agreement(client, headers[i], stimuli[i], formats[i][name], listed, named,
+                                         dict(position, trial=ids[i], format=name, reading=indices[i][name][j]))
 
     replies = dict(zip(jobs, ordered_map(client, check, jobs), strict=True))
     results = []
@@ -137,8 +141,8 @@ def check_trials(client, ids, headers, stimuli, environments, records, formats, 
                     continue
                 listed, (answers, reason) = replies[i, name, j]
                 if answers is None:
-                    failures.append(dict(kind="invalid_picture_agreement", trial=t, candidate=name, reading_index=j,
-                                         reason=reason))
+                    failures.append(dict(kind="invalid_picture_agreement", trial=t, candidate=name,
+                                         reading_index=indices[i][name][j], reason=reason))
                     checked[name].append(dict(claims=listed, answers=None, error=reason, broken=None, answered=None))
                     continue
                 checked[name].append(dict(claims=listed, answers=answers, error=None, broken=answers.count("no"),

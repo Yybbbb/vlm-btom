@@ -5,7 +5,7 @@
 | Step | Module | Entry point |
 | --- | --- | --- |
 | Number objects without covering them, or crop each with its surroundings so the VLM can identify it. | `pictures.py` | `components`, `crop_context` |
-| Take five seeded samples (seeds 0–4) to obtain alternative scene descriptions. | `sampling.py` | `proposals`, `parse_reply` |
+| Take five readings (0–4), each with its own seed, to obtain alternative scene descriptions. | `sampling.py` | `proposals`, `parse_reply` |
 | Score labels in two orders to reduce order bias. Combine one label per object to form a candidate. | `sampling.py` | `score_options`, `draws` |
 | Measure mismatched ink or squared colour differences to tell how closely a redraw matches the picture. | `comparison.py` | `class_error`, `rgb_error` |
 | Compare each distinct valid scene once. Choose the closest redraw, then the most support, then the earliest reply. | `selection.py` | `groups`, `merge`, `score`, `select` |

@@ -5,7 +5,7 @@
 | 步骤 | 模块 | 入口 |
 | --- | --- | --- |
 | 在物体旁编号，或裁出物体及其周边，方便 VLM 辨认。 | `pictures.py` | `components`, `crop_context` |
-| 用五个种子（0–4）采样，得到可供比较的场景描述。 | `sampling.py` | `proposals`, `parse_reply` |
+| 读五次（0–4，各有其种子），得到可供比较的场景描述。 | `sampling.py` | `proposals`, `parse_reply` |
 | 用两种顺序给标签评分以减小顺序偏差。为每个物体选一个标签，组合成候选场景。 | `sampling.py` | `score_options`, `draws` |
 | 用墨迹不符的比例或颜色差的平方衡量重绘图与原图有多接近。 | `comparison.py` | `class_error`, `rgb_error` |
 | 每种有效场景只比一次。优先选最接近原图的重绘，相同时选支持数最多者，再相同则选最早的回复。 | `selection.py` | `groups`, `merge`, `score`, `select` |

@@ -40,22 +40,26 @@ done
 | --- | --- |
 | `README.md` | 共享文件夹说明 |
 | `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
-| `cache/vlm_replies.sqlite` | `.cache/vlm_replies.sqlite` |
 
-放好回复缓存后，下节的命令可重放运行过程，无需发送请求。
+回复缓存 `.cache/vlm_replies.sqlite`（`VLM_CACHE`）保存在本地，只用于续跑崩溃的运行；引入运行名（`--run`）之前存入的回复不会被读到。它从不回答另一次运行或另一个位置的提问，也没有命令重放已存回复。
 
-## 仅缓存重放
+## 续跑崩溃的运行 {#resume-a-crashed-run}
 
-准备匹配的任务数据，以及含所选模型和选项所需全部回复的数据库，包括图片基线的两种选项顺序。每个请求都带客户端的采样设置，因此在其他设置下保存的回复不会被复用。
+| 步骤 | 说明 |
+| --- | --- |
+| 开始 | `read_scenes`、`run_task` 和 `infer_mental_states` 接受 `--run NAME`，默认按日期、时间和进程号新起一个名字（`YYYY-MM-DD-HHMMSS-<pid>`），因此同一秒启动的两个命令不会共用一次运行。命令开始时打印 `Run NAME. To resume it after a crash, run the same command again with --run NAME`，不打印设置行（模型、主机或输出目录），并在输出目录保存记有该名字的 `run.json`。`check_api` 不接受 `--run`，打印其模型与主机行。 |
+| 续跑 | 以相同的命令、任务和选项加 `--run NAME` 再次运行。已回答的提问取已存回复；其余提问都会发送，包括所有传输尝试均失败的请求。 |
+| 重新发送 | 另一个运行名、另一个位置，或某位置上内容有变的请求。 |
 
 ```sh
-uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --cache-only
-uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-only
+uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --send-baseline-requests --run 2026-12-02-153012-48213
 ```
+
+仅 VLM 基线来自 `run_task --send-baseline-requests` 或已保存的评分文件（`infer_mental_states --ratings-file`），从不来自已存回复。
 
 ## 输出文件
 
-转换的任务位于 `outputs/tasks/<task>/`。下表以 `outputs/models/<model>/<task>/` 为基准。`run_task` 带 `--trials` 时将全部输出放入 `subsets/<所选试次的哈希值>/`；推断带 `--trials` 时读取该子集，并在其输出目录下单独保存。
+转换的任务位于 `outputs/tasks/<task>/`。下表以 `outputs/models/<model>/<task>/` 为基准。`run_task` 带 `--trials` 时将全部输出放入 `subsets/<所选试次的哈希值>/`；推断带 `--trials` 时读取该子集，并在其输出目录下单独保存。发送请求的命令还在其输出目录保存记有运行名的 `run.json`：`read_scenes` 为 `reading/`，`run_task` 为任务目录（或其子集目录，在核对试次标识之后保存），推断为 `mental_states/`（或其子集目录）。之后在同一输出目录中的运行会覆盖 `run.json`。
 
 ### 固定读图器：Aboody 和 Baker
 
@@ -70,7 +74,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | 路径 | 内容 |
 | --- | --- |
 | `reading/episodes.json`, `reading/summary.json` | 记录所选几何、逐帧面板读数；通过 `failures` 和 `no_scene_reason` 查找淘汰原因。摘要统计试次与失败数。 |
-| `reading/reading_log.jsonl` | 请求事件保存参数、回复、缓存命中与耗时。随后单独的选项评分事件记录 `option_mass`、`covered`。选择与失败事件记录决策和原因。 |
+| `reading/reading_log.jsonl` | 请求事件保存参数、回复、缓存命中（仅续跑时为真）与耗时。随后单独的选项评分事件记录 `option_mass`、`covered`。选择与失败事件记录决策和原因。 |
 
 ### Wu 像素核查
 
@@ -84,9 +88,9 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | --- | --- |
 | `texts.json` | 任务指令、问题、可选题组、Wu 的屏幕措辞，以及基线所问的每个餐车试次自身的问题（`trial_questions`）。 |
 | `representation/format_choice.json` | 每种格式的读图次数、试次标识、通过的格式与提案尝试。 |
-| `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | 按格式保存逐试次读法的种子、错误、记录和文本（评分一致性消融时另含每份读法的评分），并汇总质量与覆盖率。 |
+| `representation/format_choice/<form>.json`, `representation/format_choice_quality.json` | 按格式保存逐试次读法的错误、记录和文本（评分一致性消融时另含每份读法的评分），并汇总质量与覆盖率。 |
 | `representation/format_choice_rating_agreement.json` | 仅评分一致性消融。逐试次记录各格式的平均评分、参照及其来源、各格式的有用性、成本和取值，以及所选格式。 |
-| `ratings.json`, `diagnostics.json`, `summary.md` | 试次标识与仅 VLM 序列 `frames/forced_choice`、失败及主客户端用量，以及其评分结果。标量评分沿用被试量表，分布题的评分为概率。 |
+| `ratings.json`, `diagnostics.json`, `summary.md` | 试次标识与仅 VLM 序列 `frames/forced_choice`、失败及客户端用量（含按原因统计的传输失败），以及其评分结果。标量评分沿用被试量表，分布题的评分为概率。 |
 
 ### 心理状态推断
 
@@ -95,7 +99,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 | `mental_states/states.json` | 逐试次列出环境描述、其来源读法、从中略去的名称，以及带先验和答案的状态。 |
 | `mental_states/likelihoods.json` | 逐格式逐试次保存每份读法的关键步骤及其情境、选项和各状态概率、似然与后验，以及该格式的后验和 P(a ∣ R)。 |
 | `mental_states/value.json` | 逐试次逐格式记录 P(a ∣ R)、条目数 C(R)，以及每个 λ 下的价值 V(R)、重新归一化的 exp(V(R)) 和最佳格式。 |
-| `mental_states/{ratings,coverage,diagnostics}.json` | 按试次排列的预测（`frames/forced_choice` 复制自 `run_task`）、各试次缺失的格式及失败细节。 |
+| `mental_states/{ratings,coverage,diagnostics}.json` | 按试次排列的预测（`frames/forced_choice` 复制自 `run_task`）、各试次缺失的格式，以及失败细节（`failures`）与客户端按原因统计的传输失败（`requests`）。 |
 | `mental_states/sharpness.json` | 仅 `fitted_gamma` 消融：按试次列出每一行拟合的 γ。 |
 | `mental_states/rule_check.json` | 仅 `rule_check` 消融。逐试次记录规则，并按格式列出每份读法的 yes/no 回答及 v（“no”的个数）和 n，或没有回答的原因。 |
 | `mental_states/picture_agreement.json` | 仅 `picture_agreement` 消融。逐试次按格式列出每份读法的断言和 yes/no 回答及 v（“no”的个数）和 n，或没有回答的原因。 |
@@ -121,11 +125,11 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states aboody2 --cache-
 
 | 命令 | 选项和默认值 |
 | --- | --- |
-| `check_api` | 无需任务名，仅支持帮助选项。 |
+| `check_api` | 无需任务名，仅支持帮助选项，不接受 `--run`。其探测请求不读写回复缓存记录。 |
 | `build_aboody_tasks` | 默认转换两个实验；指定 `--check-pictures` 时改为将已转换的每张蛋场图片与其场景核对。 |
 | `build_baker_tasks` | 构建两个任务。内部选项 `--read-mat` 在 data-build 依赖环境内执行转换。 |
-| `read_scenes TASK` | 固定读图器，与模型无关。可用 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1`、`baker2`。`--cache-only` 仅读缓存回复。 |
-| `run_task TASK` | `--cache-only` 仅用已有回复；非重放时 `--send-baseline-requests` 允许新的仅 VLM 请求。`--trials ID ...` 选取已知试次，默认全部试次。`--validity-only` 要求 `--trials`，仅运行提案与读图。`--ablations rating_agreement` 另对读法评分并保存评分一致性选择。 |
-| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 equal_mixing、rating_agreement、rule_check、picture_agreement、whole_reading_match、structured_predictive_check_per_step、structured_predictive_check_rolled_forward、free_text_predictive_check_per_step、free_text_predictive_check_rolled_forward、behaviour_explanation、fitted_gamma 中一项或多项，默认不传（`aboody1` 和 `aboody2` 拒绝四项预测检查）。`--cache-only` 仅读缓存。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
+| `read_scenes TASK` | 固定读图器，与模型无关。可用 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1`、`baker2`。`--run NAME` 指定运行名（见[续跑](#resume-a-crashed-run)）。 |
+| `run_task TASK` | `--run NAME` 指定运行名。`--send-baseline-requests` 发送仅 VLM 基线请求，未加 `--validity-only` 时必须给出。`--trials ID ...` 选取已知试次，默认全部试次。`--validity-only` 要求 `--trials`，仅运行提案与读图。`--ablations rating_agreement` 另对读法评分并保存评分一致性选择。 |
+| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 equal_mixing、rating_agreement、rule_check、picture_agreement、whole_reading_match、structured_predictive_check_per_step、structured_predictive_check_rolled_forward、free_text_predictive_check_per_step、free_text_predictive_check_rolled_forward、behaviour_explanation、fitted_gamma 中一项或多项，默认不传（`aboody1` 和 `aboody2` 拒绝四项预测检查）。`--run NAME` 指定运行名。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
 
 `run_task` 接受全部六个任务名。

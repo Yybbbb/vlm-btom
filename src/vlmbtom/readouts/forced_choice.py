@@ -64,20 +64,20 @@ def trial_choices(data, trial):
     return list(choices(data["queries"], data.get("groups", [])))
 
 
-def rate(client, prefix, block, pictures, questions, failures):
+def rate(client, prefix, block, pictures, questions, failures, position):
     """Score questions using client, prefix, input text block and its labelled pictures (or None).
 
-    Return tag scores. A missing input, a transport failure or an option letter missing from the
+    Question k is asked at position (which names the stage) with question k. Return tag scores. A missing input, a transport failure or an option letter missing from the
     top log probabilities leaves the question's tags missing (None) and records why in failures.
     """
-    def score(item):
-        """Return tag scores and issues for one question item. Other client errors propagate."""
-        question, options, tags, scale = item
+    def score(job):
+        """Return tag scores and issues for one numbered question item. Other client errors propagate."""
+        number, (question, options, tags, scale) = job
         if block is None:
             return dict.fromkeys(tags), [dict(kind="missing_input", tags=tags, reason="unavailable input")]
         try:
             scores = client.score_options(join(prefix, pictures or [], block + "\n\n" + question), options,
-                                          rotations=OPTION_ROTATIONS)
+                                          position=dict(position, question=number), rotations=OPTION_ROTATIONS)
         except TransportFailure as error:
             return dict.fromkeys(tags), [dict(kind="transport_failure", tags=tags, reason=str(error))]
         if not scores.covered:
@@ -90,7 +90,7 @@ def rate(client, prefix, block, pictures, questions, failures):
         return dict(zip(tags, scores.probs, strict=True)), []
 
     result = {}
-    for values, issues in ordered_map(client, score, questions):
+    for values, issues in ordered_map(client, score, list(enumerate(questions))):
         result.update(values)
         failures.extend(issues)
     return result

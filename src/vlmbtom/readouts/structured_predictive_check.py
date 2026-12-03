@@ -183,15 +183,15 @@ def step_stimulus(shown, picture, noun):
     return Stimulus([shown.parts[picture]], 1, STEP_CAPTION.format(picture=picture, noun=noun), [], "")
 
 
-def predict_and_compare(client, prefix, record, candidate, shown, noun, start, asked, compared):
+def predict_and_compare(client, prefix, record, candidate, shown, noun, start, asked, compared, position):
     """Ask for the predicted values at the pictures asked, then whether the pictures compared (inputs.Stimulus)
-    show them. Return the predictions, claims and answers, and the error or None; without a claim, no comparison
-    is asked (no answers)."""
+    show them, at position with request "prediction" and "comparison". Return the predictions, claims and answers,
+    and the error or None; without a claim, no comparison is asked (no answers)."""
     pictures = shown.frame_count
     predictions, error = thinking_json(
         client, prediction_prompt(prefix, record, candidate, pictures, noun, start, asked), ("predictions",),
         PREDICTION_THINKING_BUDGET, lambda reply: check_predictions(reply, record, candidate, pictures, asked),
-        "prediction", PREDICTION_REPLY_TOKENS)
+        "prediction", PREDICTION_REPLY_TOKENS, position=dict(position, request="prediction"))
     if predictions is None:
         return dict(predictions=None, claims=None, answers=None, error=error)
     listed, named = predicted_claims(predictions, record, candidate, pictures, asked)
@@ -200,7 +200,7 @@ def predict_and_compare(client, prefix, record, candidate, shown, noun, start, a
     answers, error = thinking_json(
         client, agreement_prompt(prefix, compared, candidate, listed, named), ("answers",),
         COMPARISON_THINKING_BUDGET, lambda reply: check_answers(reply, len(listed)), "comparison",
-        COMPARISON_REPLY_TOKENS)
+        COMPARISON_REPLY_TOKENS, position=dict(position, request="comparison"))
     return dict(predictions=predictions, claims=listed, answers=answers, error=error)
 
 
@@ -214,27 +214,30 @@ def _not_applicable(record, candidate, pictures):
     return None
 
 
-def check_trials(client, check, ids, headers, stimuli, environments, records, formats, noun, failures):
+def check_trials(client, check, ids, headers, stimuli, environments, records, indices, formats, noun, failures,
+                 position):
     """Run the structured predictive check named check (PER_STEP or ROLLED_FORWARD) with run_trials. Return one record
     per trial: by format, each reading's predictions, claims and answers (per step: one item per step) with v (the
     number of "no") and n (of answers), or the reason it has none."""
     return run_trials(client, check, check == PER_STEP, predict_and_compare, _not_applicable, ids, headers, stimuli,
-                      environments, records, formats, noun, failures)
+                      environments, records, indices, formats, noun, failures, position)
 
 
-def run_trials(client, check, per_step, ask, not_applicable, ids, headers, stimuli, environments, records, formats,
-               noun, failures):
+def run_trials(client, check, per_step, ask, not_applicable, ids, headers, stimuli, environments, records, indices,
+               formats, noun, failures, position):
     """Run the predictive check named check, per step or rolled forward, on every reading of every trial with an
     environment; the structured and the free-text check both use it. Every trial has several pictures
     (infer_mental_states refuses the checks otherwise).
 
     Per step, one job per step t -> t + 1 of a reading: from the state at t, ask for picture t + 1 and compare picture
     t + 1 alone (step_stimulus). Rolled forward, one job per reading: from the state at picture 0, ask for every later
-    picture and compare every picture. ask(client, prefix, record, candidate, shown, noun, start, asked, compared)
-    returns one job's record with its answers and error; not_applicable(record, candidate, pictures) the reason a
+    picture and compare every picture. Each job is the stage check at position (the task) with its trial, format,
+    reading and, per step, step t. ask(client, prefix, record, candidate, shown, noun, start, asked, compared,
+    position) returns one job's record with its answers and error; not_applicable(record, candidate, pictures) the reason a
     reading gets no request, or None. headers hold the instruction text, stimuli the trial's pictures
     (inputs.Stimulus), environments the trial's environment (None without one: its readings are not checked), records
-    the reading records by format, formats the format by name and noun what one trial shows ("animation"). Return one
+    the reading records by format, indices each reading's index in run_task by format (its position's reading and its
+    reading_index in failures), formats the format by name and noun what one trial shows ("animation"). Return one
     record per trial: by format, each reading's job records (per step: one item per step, with the picture asked)
     with v (the number of "no") and n (of answers), or the reason it has none; one failed step leaves the reading
     without a result. Readings without a result are recorded in failures (invalid_<check>).
@@ -252,7 +255,11 @@ def run_trials(client, check, per_step, ask, not_applicable, ids, headers, stimu
             start, asked, compared = t, [t + 1], step_stimulus(shown, t + 1, noun)
         else:
             start, asked, compared = 0, list(range(1, shown.frame_count)), shown
-        return ask(client, headers[i], records[i][name][j], formats[i][name], shown, noun, start, asked, compared)
+        where = dict(position, stage=check, trial=ids[i], format=name, reading=indices[i][name][j])
+        if per_step:
+            where["step"] = t
+        return ask(client, headers[i], records[i][name][j], formats[i][name], shown, noun, start, asked, compared,
+                   where)
 
     replies = dict(zip(jobs, ordered_map(client, run, jobs), strict=True))
     results = []
@@ -277,8 +284,8 @@ def run_trials(client, check, per_step, ask, not_applicable, ids, headers, stimu
                     result = replies[i, name, j, None]
                     reason, parts = result["error"], [result]
                 if reason is not None:
-                    failures.append(dict(kind=f"invalid_{check}", trial=t, candidate=name, reading_index=j,
-                                         reason=reason))
+                    failures.append(dict(kind=f"invalid_{check}", trial=t, candidate=name,
+                                         reading_index=indices[i][name][j], reason=reason))
                     checked[name].append(dict(result, broken=None, answered=None))
                     continue
                 answers = [answer for part in parts for answer in part["answers"]]

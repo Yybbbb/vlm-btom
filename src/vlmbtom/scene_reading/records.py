@@ -10,8 +10,9 @@ def no_context(_data, _metadata):
     return None
 
 
-def collect(package, data, client, output):
-    """Write each trial reading and the reader's accuracy summary below output."""
+def collect(package, data, client, output, position):
+    """Write each trial reading and the reader's accuracy summary below output; a trial's requests are asked at
+    position (the task) with the trial."""
     arm = package.ARM
     instructions = {key: data[key] for key in ("instructions", "instruction_images") if key in data}
 
@@ -23,7 +24,7 @@ def collect(package, data, client, output):
         metadata = {"instructions": trial.get("instructions")}
         context = package.context(instructions, metadata)
         images = [ROOT / path for path in trial["images"]]
-        record = package.read_trial(client, images, directory, context)
+        record = package.read_trial(client, images, directory, context, dict(position, trial=ident))
         accuracy = dict(trial=ident, **package.accuracy(trial["truth"], record))
         save(output / arm / (ident + ".json"), dict(trial=ident, **record))
         return accuracy

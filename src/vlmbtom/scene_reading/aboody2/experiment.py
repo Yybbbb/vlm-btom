@@ -14,8 +14,10 @@ ARM = "numbered_candidates"
 AUTHORED_QUANTITY_FIELDS = ("island size", "island travel cost", "map travel cost", "choice")
 
 
-def read_trial(client, images, directory, _context):
-    """Annotate the sea picture, score replies and record the consensus and pixel reference."""
+def read_trial(client, images, directory, _context, position):
+    """Annotate the sea picture, score replies and record the consensus and pixel reference.
+
+    The replies are the stage "region_reading" at position (task and trial)."""
     path = images[0]
     with Image.open(path) as source:
         image = source.convert("RGB")
@@ -25,7 +27,7 @@ def read_trial(client, images, directory, _context):
     shown = directory / (path.stem + "-numbered.png")
     annotated, regions = numbered.display(image, axes)
     annotated.save(shown)
-    replies = list(proposals(client, shown, numbered.PROMPT))
+    replies = list(proposals(client, shown, numbered.PROMPT, dict(position, stage="region_reading")))
     candidates, (reading, audit) = reader.select(replies, reconstruction, regions)
     worst_error = max((c["error"] for c in candidates if not c["reasons"]), default=None)
     error = reconstruction.error(reading) if reading is not None else None

@@ -33,8 +33,9 @@ def context(data, _metadata):
     )
 
 
-def read_trial(client, images, directory, arrow_template):
-    """Score crop labels, select an assembled scene and refine its labels against the picture."""
+def read_trial(client, images, directory, arrow_template, position):
+    """Score crop labels, select an assembled scene and refine its labels against the picture, asking at position
+    (task and trial)."""
     path = images[0]
     with Image.open(path) as source:
         image = source.convert('RGB')
@@ -43,7 +44,7 @@ def read_trial(client, images, directory, arrow_template):
     objects = detect(image, axes)
     crop_directory = directory / 'object_bounds'
     crop_directory.mkdir(exist_ok=True)
-    scores = crops.classify(client, path, image, axes, objects, crop_directory)
+    scores = crops.classify(client, path, image, axes, objects, crop_directory, position)
     replies = merge([dict(reply, seeds=[reply["seed"]]) for reply in crops.samples(scores)], "seeds")
     candidates = []
     for reply in replies:

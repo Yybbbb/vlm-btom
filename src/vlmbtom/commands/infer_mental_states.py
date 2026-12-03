@@ -8,6 +8,7 @@ from statistics import mean
 
 import numpy as np
 
+from vlmbtom.commands import add_run_option, start_run
 from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
@@ -81,12 +82,14 @@ def format_coverage(ids, values):
                 counts=dict(Counter(name for absent in missing.values() for name in absent)))
 
 
-def per_trial_models(client, data, module, headers, stimuli, queries, names, weights, representations, failures):
-    """Components 4-6 as proposed for every trial and format.
+def per_trial_models(client, data, module, headers, stimuli, queries, names, weights, representations, failures,
+                     position):
+    """Components 4-6 as proposed for every trial and format, asked at position (the task) with each trial.
 
     headers carry the instruction text without its pictures: these requests are parts of the model.
     Only the state request also shows the question picture, with the questions. weights holds, per format
-    and trial, the weight of each valid reading.
+    and trial, the weight of each valid reading. A reading is asked about, and named in the saved source,
+    by its index in run_task (load_representations).
 
     Ask for the key steps of every reading, describe each trial's environment from its first reading
     with valid key steps (everything first), propose states and priors from that environment, then
@@ -103,7 +106,9 @@ def per_trial_models(client, data, module, headers, stimuli, queries, names, wei
         key = f'format_choice/{name}'
         record = representations[ids[i]]
         return key_steps.request_steps(client, headers[i], record['readings'][key][j], record['formats'][key],
-                                       agent, moves, pictures[i])
+                                       agent, moves, pictures[i],
+                                       dict(position, trial=ids[i], format=name,
+                                            reading=record['reading_indices'][key][j]))
 
     replies = dict(zip(jobs, ordered_map(client, ask, jobs), strict=True))
     trials = []
@@ -120,14 +125,17 @@ def per_trial_models(client, data, module, headers, stimuli, queries, names, wei
         (_, revealing), _ = replies[name, i, j]
         text = environment(representations[t]['records'][key][j], representations[t]['formats'][key], noun, agent,
                            revealing, pictures[i])
-        trials.append(dict(id=t, environment=text, source=dict(format=name, reading=j), revealing=revealing, states=None))
+        trials.append(dict(id=t, environment=text,
+                           source=dict(format=name, reading=representations[t]['reading_indices'][key][j]),
+                           revealing=revealing, states=None))
 
     def propose(i):
         if trials[i]['environment'] is None:
             return None, None
         try:
             text, shown = with_question(stimuli[i], trials[i]['environment'])
-            return bayesian.prepare_in_situation(client, headers[i], queries, text, shown), None
+            return bayesian.prepare_in_situation(client, headers[i], queries, text, shown,
+                                                 position=dict(position, trial=ids[i])), None
         except (bayesian.InvalidStates, TransportFailure) as error:
             return None, str(error)
 
@@ -143,12 +151,14 @@ def per_trial_models(client, data, module, headers, stimuli, queries, names, wei
         for j, weight in enumerate(weights[name][i]):
             reply, error = replies[name, i, j]
             steps, revealing = reply if error is None else (None, None)
-            readings.append(dict(weight=weight, error=error, steps=steps, revealing=revealing,
+            readings.append(dict(reading_index=representations[ids[i]]['reading_indices'][key][j], weight=weight,
+                                 error=error, steps=steps, revealing=revealing,
                                  record=representations[ids[i]]['records'][key][j],
                                  candidate=representations[ids[i]]['formats'][key]))
         issues = []
         group, = trials[i]['states']
-        return key_steps.rate(client, headers[i], readings, group, agent, noun, pictures[i], issues), issues
+        return key_steps.rate(client, headers[i], readings, group, agent, noun, pictures[i], issues,
+                              dict(position, trial=ids[i], format=name)), issues
 
     jobs = [(name, i) for name in names for i in range(len(ids)) if trials[i]['states'] and weights[name][i]]
     models = {name: [None] * len(ids) for name in names}
@@ -327,7 +337,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         return result
 
     trials, models = per_trial_models(client, data, config.representation, headers, stimuli, queries, names,
-                                      weights, representations, failures)
+                                      weights, representations, failures, dict(task=task))
     states = [trial['states'] for trial in trials]
     for name, rows in models.items():
         likelihoods[f'format_choice/{name}/{PER_TRIAL_ROW}'] = rows
@@ -349,31 +359,35 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
                  for name in names} for t in ids]
     records = [{name: representations.get(t, {}).get('records', {}).get(f'format_choice/{name}', [])
                 for name in names} for t in ids]
+    # Each valid reading's index in run_task (0 to k - 1, counting dropped readings): its positions' reading.
+    indices = [{name: representations.get(t, {}).get('reading_indices', {}).get(f'format_choice/{name}', [])
+                for name in names} for t in ids]
     formats = [{name: representations.get(t, {}).get('formats', {}).get(f'format_choice/{name}')
                 for name in names} for t in ids]
     if 'rule_check' in ablations:
-        checks['rule_check'] = rule_check.check_trials(client, ids, headers, environments, readings, pictures,
-                                                       failures)
+        checks['rule_check'] = rule_check.check_trials(client, ids, headers, environments, readings, indices,
+                                                       pictures, failures, dict(task=task))
         weightings.update(check_weightings('rule_check', answer_counts(checks['rule_check'], names)))
     if 'picture_agreement' in ablations:
         checks['picture_agreement'] = picture_agreement.check_trials(client, ids, headers, stimuli, environments,
-                                                                     records, formats, failures)
+                                                                     records, indices, formats, failures,
+                                                                     dict(task=task))
         weightings.update(check_weightings('picture_agreement', answer_counts(checks['picture_agreement'], names)))
     if 'whole_reading_match' in ablations:
         checks['whole_reading_match'] = whole_reading_match.check_trials(client, ids, headers, stimuli, environments,
-                                                                         readings, failures)
+                                                                         readings, indices, failures, dict(task=task))
         weightings['whole_reading_match'] = match_weighting(checks['whole_reading_match'], names)
     for check in structured_predictive_check.CHECKS:
         if check in ablations:
             checks[check] = structured_predictive_check.check_trials(
-                client, check, ids, headers, stimuli, environments, records, formats, config.representation.STIMULUS,
-                failures)
+                client, check, ids, headers, stimuli, environments, records, indices, formats,
+                config.representation.STIMULUS, failures, dict(task=task))
             weightings.update(check_weightings(check, answer_counts(checks[check], names)))
     for check in free_text_predictive_check.CHECKS:
         if check in ablations:
             checks[check] = free_text_predictive_check.check_trials(
-                client, check, ids, headers, stimuli, environments, records, formats, config.representation.STIMULUS,
-                failures)
+                client, check, ids, headers, stimuli, environments, records, indices, formats,
+                config.representation.STIMULUS, failures, dict(task=task))
             weightings.update(check_weightings(check, answer_counts(checks[check], names)))
     if 'behaviour_explanation' in ablations:
         weightings['behaviour_explanation'] = behaviour_weighting(models)
@@ -411,7 +425,9 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     aligned = {k: [row or dict.fromkeys(tags) for row in rows] for k, rows in ratings.items()}
     scores = score(out, data, human, aligned, failures, [])
     write_summary(out, data, means, aligned, scores)
-    save(out / 'diagnostics.json', failures)
+    # The failure records, and the client's requests that failed every transport attempt, counted by reason.
+    save(out / 'diagnostics.json',
+         dict(failures=failures, requests=dict(transport_failures=client.stats.transport_failures)))
 
 
 def write_summary(out, data, means, ratings, scores):
@@ -455,7 +471,7 @@ def write_summary(out, data, means, ratings, scores):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('task', choices=TASKS)
-    parser.add_argument('--cache-only', action='store_true')
+    add_run_option(parser)
     parser.add_argument('--candidates', nargs='+', choices=CANDIDATES, default=CANDIDATES)
     parser.add_argument('--ablations', nargs='+', choices=ABLATIONS, default=(),
                         help='Add the rows of these ablations (off by default)')
@@ -465,9 +481,9 @@ def main():
     args = parser.parse_args()
     if not hasattr(TASKS[args.task].representation, "MOVES"):
         parser.error(f"{args.task} defines no agent moves for the key-step likelihood")
-    client = VLMClient(cache_only=args.cache_only)
+    client = VLMClient(run=args.run)
     folder = ROOT / args.output_dir if args.output_dir else run_folder(args.task, client.model_id) / "mental_states"
-    print(client.settings.banner(trial_folder(folder, args.trials)), flush=True)
+    start_run(trial_folder(folder, args.trials), args.run)
     run(args.task, args.candidates, client, trial_ids=args.trials, output_dir=args.output_dir,
         ratings_file=args.ratings_file, ablations=args.ablations)
     print(client.stats, flush=True)

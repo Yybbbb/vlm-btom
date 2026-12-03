@@ -84,12 +84,14 @@ def _question_formats(queries):
     return formats, {q["tag"]: (q["min"], q["max"]) for q in formats}
 
 
-def _validated_states(client, prompt, validate):
-    """Request states for prompt until validate accepts the reply, with up to ATTEMPTS attempts."""
+def _validated_states(client, prompt, validate, position):
+    """Request states for prompt until validate accepts the reply, with up to ATTEMPTS attempts, attempt k at
+    position with attempt k."""
     request = prompt
     for attempt in range(ATTEMPTS):
         try:
-            reply = client.json(request, enable_thinking=True, thinking_budget=THINKING_BUDGET, max_tokens=THINKING_BUDGET)
+            reply = client.json(request, position=dict(position, attempt=attempt), enable_thinking=True,
+                                thinking_budget=THINKING_BUDGET, max_tokens=THINKING_BUDGET)
             return validate(reply)
         except (KeyError, TypeError, ValueError) as error:
             if attempt + 1 == ATTEMPTS:
@@ -97,17 +99,19 @@ def _validated_states(client, prompt, validate):
             request = join(prompt, f"\nAttempt {attempt + 1} failed validation ({error}). Return the corrected JSON.")
 
 
-def prepare_in_situation(client, prefix, queries, situation, pictures=()):
+def prepare_in_situation(client, prefix, queries, situation, pictures=(), *, position):
     """Ask client for joint states and priors of one trial from instructions prefix, queries and situation text.
 
     situation describes the trial before the agent acts; pictures (the question picture, labelled)
-    precede it. Return one joint list of state/prior/answers records nested in a list. Raise
-    InvalidStates on exhausted validation. Transport failures propagate.
+    precede it. The request is the stage "states" at position (task and trial). Return one joint list of
+    state/prior/answers records nested in a list. Raise InvalidStates on exhausted validation. Transport
+    failures propagate.
     """
     formats, scales = _question_formats(queries)
     prompt = join(prefix, list(pictures), situation + "\n\n" + json.dumps(formats, ensure_ascii=False) + "\n\n"
                   + PROPOSE_IN_SITUATION)
-    return _validated_states(client, prompt, lambda reply: _proposed_states(reply, scales))
+    return _validated_states(client, prompt, lambda reply: _proposed_states(reply, scales),
+                             dict(position, stage="states"))
 
 
 class DuplicateJSONKey(ValueError):
@@ -123,9 +127,10 @@ def _unique_object(pairs):
     return result
 
 
-def thinking_json(client, prompt, expected, budget, validate, name, max_tokens=None):
-    """Validate only final JSON, with one cacheable correction for a malformed answer.
+def thinking_json(client, prompt, expected, budget, validate, name, max_tokens=None, *, position):
+    """Validate only final JSON, with one correction for a malformed answer.
 
+    Attempt k (the correction is attempt 1) is asked at position (which names the stage) with attempt k.
     max_tokens, the reply room after thinking, defaults to budget + JSON_HEADROOM. name calls the reply in the
     correction for a repeated key. Return (value, None) or (None, reason). A transport failure returns its reason
     without a correction.
@@ -136,7 +141,7 @@ def thinking_json(client, prompt, expected, budget, validate, name, max_tokens=N
     request = prompt
     for attempt in range(JSON_ATTEMPTS):
         try:
-            raw = client.text(request, **params)
+            raw = client.text(request, position=dict(position, attempt=attempt), **params)
         except TransportFailure as error:
             return None, f"transport failure: {error}"
         except IndexError:
@@ -153,7 +158,7 @@ def thinking_json(client, prompt, expected, budget, validate, name, max_tokens=N
                 raise ValueError(f"expected exactly these keys: {', '.join(expected)}")
             return validate(obj), None
         except ValueError as error:
-            # Correction prompts and persisted fault strings belong to the replay protocol.
+            # The correction prompt and the saved fault strings are part of what each check records.
             reason = str(error)
             if isinstance(error, DuplicateJSONKey):
                 print(reason, file=sys.stderr)

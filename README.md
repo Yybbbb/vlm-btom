@@ -12,7 +12,7 @@ uv run --no-sync python -m vlmbtom.commands.check_api
 ```
 
 To prepare a dataset, run the model and score its predictions, follow [Running experiments](website/experiments.md).
-
+The reply cache is local and only resumes a crashed run; replies stored before runs were named (`--run`) answer nothing.
 
 ## Documentation
 
