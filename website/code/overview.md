@@ -58,12 +58,12 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 
 | Operation | Protocol |
 | --- | --- |
-| Sampling | Every request: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty 1.0. Seed from the run name and position. |
-| format_choice | Proposal output 12,000, thinking following `VLM_THINKING`, up to three attempts. Readings: three (0–2), output max(3,000, 512 + 16 × slots). |
-| Bayes | Thinking follows `VLM_THINKING` (the main likelihood too); option questions never think. Variables and state scores once per task (state scores three runs); priors written as percentages, three runs; likelihood one written request per reading (thinking/output 3,000/2,048), up to three attempts; γ = 1 (ablation: γ ∈ {1, 2, 4, 8, 16} fitted leave-one-trial-out); yes/no control one token, two option orders; five-level control 3,000/3,256. |
-| Ablations 0–3 | λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}. Key steps (rule check only) thinking/output 3,000/3,256; rule check: rules and check 8,000/8,256; picture agreement 8,000/8,256; ε ∈ {0.5, 0.1, 0.01}. Whole-reading match: one token, two option orders. |
+| Sampling | Every request carries the run's sampling parameters, set by the switch `VLM_THINKING`: off, temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty 1.0; on, temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence_penalty 0.0, repetition_penalty 1.0. Seed from the run name and position. |
+| format_choice | Proposals (up to three attempts) and readings (three, 0–2, one correction each): `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`); proposals, readings and corrections follow the global switch `VLM_THINKING`, which the project's `.env` sets on, with the client's default budget of 262,144 (`DEFAULT_THINKING_BUDGET`). |
+| Bayes | Thinking follows `VLM_THINKING` (the main likelihood too), with the default budget 262,144 when on; option questions never think. Variables and state scores once per task (state scores three runs); priors written as percentages, three runs; likelihood one written request per reading (thinking/output 262,144/2,048), up to three attempts; γ = 1 (ablation: γ ∈ {1, 2, 4, 8, 16} fitted leave-one-trial-out); yes/no control one token, two option orders; five-level control 3,000/3,256. |
+| Ablations 0–3 | λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}. Key steps (rule check only), the rule check (rules and check) and picture agreement always think, thinking/output 262,144/131,072, the service's maxima; ε ∈ {0.5, 0.1, 0.01}. Whole-reading match: one token, two option orders. |
 | Fixed readers | Five readings (0–4), or argmax labels plus five sampled draws. |
-| Wu | Pointer/panel output 256/100. Player and box crops 320 × 320. Wall darkness and binary majority cutoffs 0.5. Glyph distance < 0.55. |
+| Wu | Pointer/panel output 131,072/131,072, the service's maximum. Player and box crops 320 × 320. Wall darkness and binary majority cutoffs 0.5. Glyph distance < 0.55. |
 | Aboody | Egg crops 448 × 448 with half-cell padding, minimum component 12 pixels. Pirate object fill threshold 0.07. |
 | Baker | Campus crops add a third-cell margin and enlarge 3×. Tracking requires half the patch pixels to match. Hall refinement allows 16 expansions. |
 | Scoring | Bootstrap and split-half seed 0, interval percentiles 2.5 and 97.5. |

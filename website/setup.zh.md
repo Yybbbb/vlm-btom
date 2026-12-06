@@ -39,7 +39,7 @@ Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两
 | `VLM_THINKING` | `0` | 全局思考开关，`0` 或 `1`。凡是自己没有设置 `enable_thinking` 的请求都跟随它（读选项概率的请求始终不开；开思考的消融自行设置）。设为 `1` 时结果写入 `outputs/models/<model>-thinking/`。 |
 | `WU_REPO` | `data/external/counterfactual_agents` | Wu 数据仓库目录 |
 | `FORMAT_CHOICE_PROMPT_TOKEN_LIMIT` | 未设置 | 格式选择客户端新请求的累计输入 token 上限 |
-| `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | 未设置 | 独立的累计输出 token 上限 |
+| `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | 未设置 | 独立的累计输出 token 上限。用量返回前，每个请求预留其 `max_tokens`，思考开启时再加思考预算（提案和读图为 131,072 + 262,144），因为思考不计入 `max_tokens`；上限低于单个请求的预留时，任何请求都不会发出 |
 | `FORMAT_CHOICE_USAGE_LOG` | 缓存旁，按接口与模型区分 | 设置任一上限后记录服务端报告的用量。同一账本一次供一个运行中的预算客户端使用。显式路径指定各次运行共用的账本。 |
 
 两项上限均未设置时不限制用量，也不读写账本。回复数据库只用于续跑崩溃的运行：已存回复只回答模型名、运行名、位置和请求都相同的提问（见[运行与回复缓存](code/client.zh.md#runs-positions-and-the-reply-cache)）。

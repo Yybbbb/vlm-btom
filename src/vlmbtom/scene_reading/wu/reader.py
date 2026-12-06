@@ -12,7 +12,7 @@ from PIL import Image
 
 from ...results import save
 from ...tasks.wu_frames import with_paths
-from ...vlm.client import OPTION_ROTATIONS, VLMClient, ordered_map
+from ...vlm.client import MAX_OUTPUT_TOKENS, OPTION_ROTATIONS, VLMClient, ordered_map
 from ..sampling import CANDIDATE_READINGS
 from . import grid
 from . import panel
@@ -23,7 +23,8 @@ from .scene import invalid_reason
 # Wall strips must be more dark than light. Binary option votes require a majority.
 WALL_DARKNESS = 0.5
 OPTION_MAJORITY = 0.5
-POINTER_JSON_TOKENS = 256
+# Reply room for the pointer's JSON: the service's maximum.
+POINTER_JSON_TOKENS = MAX_OUTPUT_TOKENS
 
 
 class ReadingRequests:

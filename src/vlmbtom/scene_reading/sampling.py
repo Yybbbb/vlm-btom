@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 
-from ..vlm.client import OPTION_ROTATIONS, ordered_map
+from ..vlm.client import MAX_OUTPUT_TOKENS, OPTION_ROTATIONS, ordered_map
 
 # The reader protocol samples five readings at the client's shared sampling settings.
 CANDIDATE_READINGS = 5
@@ -12,8 +12,8 @@ CANDIDATE_READINGS = 5
 OPTION_DRAWS = 6
 
 
-# Whole-picture requests reserve this many completion tokens for JSON.
-JSON_TOKENS = 1024
+# Whole-picture requests reserve this many completion tokens for JSON: the service's maximum.
+JSON_TOKENS = MAX_OUTPUT_TOKENS
 
 
 def proposals(client, path, prompt, position):

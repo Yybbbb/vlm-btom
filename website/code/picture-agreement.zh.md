@@ -17,7 +17,7 @@
 
 | 设置 | 取值 |
 | --- | --- |
-| 思考 | 预算 8,000（`PICTURE_AGREEMENT_THINKING_BUDGET`），`max_tokens` 8,256（预算 + 256），因此回复可用 8,256 个 token（[请求](reading-weights.zh.md#requests)）。估计的最大回复为 267 条断言（2026-12-01 之前保存的运行中的一份 `wu2` 读法，按全部帧放大），共 1,882 个 JSON 字符，约 1,000 个 token；即使每个字符算一个 token，也可容纳 1,177 条断言。集合没有项数上限。JSON 回复；回复无效时可纠正一次。传输失败不纠正。 |
+| 思考 | 始终开启，预算 262,144（`PICTURE_AGREEMENT_THINKING_BUDGET`），`max_tokens` 131,072（`MAX_OUTPUT_TOKENS`），均为服务的上限（[请求](reading-weights.zh.md#requests)）。集合没有项数上限。JSON 回复；回复无效时可纠正一次。传输失败不纠正。 |
 | 检查哪些读法 | 每个试次的每份有效读法（[读法权重](reading-weights.zh.md#weights)）。 |
 | 请求数 | 每份有断言的读法一个，每个至多纠正一次。各任务合计见[请求](reading-weights.zh.md#requests)。 |
 | `ablations_0_3/picture_agreement/checks.json` | 逐试次、按格式：每份读法的断言和回答、v 和 n，或没有回答的原因。 |

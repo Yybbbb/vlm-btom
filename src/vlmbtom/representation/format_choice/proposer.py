@@ -5,18 +5,22 @@ import re
 from PIL import Image
 
 from ...config import ROOT
-from ...vlm.client import TransportFailure, join
+from ...vlm.client import MAX_OUTPUT_TOKENS, TransportFailure, join
 
 ENTRY_LIMIT = 12
 FULL_DESCRIPTION_ENTRY_LIMIT = 30
 PROPOSAL_ATTEMPTS = 3
-PROPOSAL_OUTPUT_TOKENS = 12000
+PROPOSAL_OUTPUT_TOKENS = MAX_OUTPUT_TOKENS
 FORMS = ("positions", "grid", "scene_graph", "predicates")
 CANDIDATES = (*FORMS, "everything")
 SCALARS = ("number", "boolean", "enum", "position", "segment", "relation")
 # Only these formats may use relation items ([subject, relation, object]).
 RELATION_FORMS = ("scene_graph", "predicates")
 SEQUENCES = ("per_picture", "collection")
+# Every field an entry may declare: the union of the per-kind key sets written out in schema_fields.
+ENTRY_SCHEMA_FIELDS = ("name", "kind", "item_kind", "definition", "actor", "choices", "coordinates")
+# Every field the frame may declare; schema_fields keeps these.
+FRAME_SCHEMA_FIELDS = ("description", "unit", "origin", "x_axis", "y_axis", "extent", "coordinates")
 # A coordinate pair such as (2,3) or [0.5, 1]; written into a definition, it is a value of the reading.
 VALUE_PAIR = re.compile(r"[\(\[]\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*[\)\]]")
 DESCRIPTIONS = {
@@ -56,12 +60,13 @@ Avoid the scale vocabulary listed below throughout the description.
 
 {kinds} Specify order if relevant. Give every enum a "choices" list of distinct strings.
 
-A spatial description needs one shared "frame" with a "description", "unit" (fraction,
-cell or pixel), "origin" (top_left, top_right, bottom_left or bottom_right), "x_axis"
-(right or left), "y_axis" (down or up), and "extent":[width,height]. Both axes point
-inward. Fractions span [0,1] in each dimension. Integer indices start at zero. In a cell
-frame specify "coordinates":"cell" for indices below the extent, or "coordinates":"boundary"
-for points up to and including the extent. A spatial entry may override this frame setting.
+A spatial description needs one shared "frame" in the top-level object, beside "objects" and
+"entries", with a "description", "unit" (fraction, cell or pixel), "origin" (top_left,
+top_right, bottom_left or bottom_right), "x_axis" (right or left), "y_axis" (down or up), and
+"extent":[width,height]. Both axes point inward. Fractions span [0,1] in each dimension.
+Integer indices start at zero. In a cell frame specify "coordinates":"cell" for indices
+below the extent, or "coordinates":"boundary" for points up to and including the extent.
+A spatial entry may override this frame setting.
 Describe the footprint of the frame. Pixel indices are below the extent.
 
 Example of the JSON structure for a printing demonstration:
@@ -151,10 +156,24 @@ def check_coordinates(item, unit):
         require(unit == "cell" and item["coordinates"] in ("cell", "boundary"), "invalid cell coordinate convention")
 
 
+def definition_fault(entry):
+    """Return why entry has no definition sentence, saying where a value was written in its place: as the definition
+    (a list, number or boolean), or, without a definition, in a field outside the entry's and the frame's fields
+    holding one (a frame written as an entry gets the frame correction instead)."""
+    fault = "definition must be a sentence of text"
+    if "definition" in entry:
+        value = isinstance(entry["definition"], (list, int, float))
+        return fault + ("; values belong to the reading" if value else "")
+    declared = ENTRY_SCHEMA_FIELDS + FRAME_SCHEMA_FIELDS
+    placed = sorted(key for key, value in entry.items() if key not in declared and isinstance(value, (list, int, float)))
+    return fault + ("; values belong to the reading, not in " + ", ".join(placed) if placed else "")
+
+
 def check_named(item, field, names, banned):
     require(isinstance(item, dict), "expected JSON object")
     for key in ("name", field):
-        require(isinstance(item.get(key), str) and item[key].strip(), f"missing {key}")
+        if not (isinstance(item.get(key), str) and item[key].strip()):
+            raise ValueError(definition_fault(item) if key == "definition" else f"missing {key}")
     require(item["name"] not in names, f"duplicate name {item['name']}")
     fields = [item["name"], item[field]]
     if isinstance(item.get("choices"), list):
@@ -165,6 +184,14 @@ def check_named(item, field, names, banned):
 
 def entry_limit(form):
     return FULL_DESCRIPTION_ENTRY_LIMIT if form == "everything" else ENTRY_LIMIT
+
+
+def kind_fault(form):
+    """Return the fault for an entry of format kind form without a valid item type, naming the valid kinds."""
+    names = [kind for kind in SCALARS if kind != "relation" or form in RELATION_FORMS]
+    singles = ", ".join(names[:-1]) + " or " + names[-1]
+    return (f'invalid item type: "kind" must be {", ".join(names)}, per_picture or collection; per_picture and '
+            f'collection need "item_kind" from {singles}')
 
 
 def clean_candidate(candidate, form, banned, removed):
@@ -178,13 +205,13 @@ def clean_candidate(candidate, form, banned, removed):
                 f"expected nonempty {field} list, received keys {list(candidate)}")
     frame = candidate.get("frame")
     frame_fault = None
+    # positions and grid need the frame: its fault fails the reply, after every entry is checked.
+    framed = form in ("positions", "grid")
     try:
         check_frame(frame)
     except ValueError as error:
         frame_fault = str(error)
-        if form in ("positions", "grid"):
-            raise
-        if frame is not None:
+        if frame is not None and not framed:
             removed.append(dict(section="frame", item=frame, reason=frame_fault))
     object_names = (obj["name"] for obj in candidate["objects"]
                     if isinstance(obj, dict) and isinstance(obj.get("name"), str))
@@ -209,7 +236,7 @@ def clean_candidate(candidate, form, banned, removed):
             if "actor" in entry:
                 require(isinstance(entry["actor"], str) and entry["actor"] in objects, "actor must name a listed object")
             kind = entry.get("item_kind") if entry.get("kind") in SEQUENCES else entry.get("kind")
-            require(kind in SCALARS, "invalid item type")
+            require(kind in SCALARS, kind_fault(form))
             require(kind != "relation" or form in RELATION_FORMS, "relation items are only for scene_graph and predicates")
             # A boolean may name the one cell it tests; any other pair in a definition is a value.
             pairs = len(VALUE_PAIR.findall(entry["definition"]))
@@ -219,14 +246,17 @@ def clean_candidate(candidate, form, banned, removed):
                 choices = entry.get("choices")
                 require(isinstance(choices, list) and choices and all(isinstance(c, str) and c.strip() for c in choices)
                         and len(set(choices)) == len(choices), "enum needs distinct nonempty choices")
-            if kind in ("position", "segment"):
+            if kind in ("position", "segment") and not (frame_fault and framed):
                 require(not frame_fault, frame_fault)
                 check_coordinates(entry, frame["unit"])
             entries[index] = entry
             names.add(entry["name"])
         except ValueError as error:
             removed.append(dict(section="entries", index=index, item=entry, reason=str(error)))
-    require(any("actor" in e for e in entries.values()), "no surviving read entry for an observed action")
+    whole = [frame_fault] if frame_fault and framed else []
+    if not any("actor" in e for e in entries.values()):
+        whole.append("no surviving read entry for an observed action")
+    require(not whole, "; ".join(whole))
     result = dict(objects=list(objects.values()), entries=[entries[i] for i in sorted(entries)])
     if frame is not None and not frame_fault:
         result["frame"] = frame
@@ -307,9 +337,8 @@ def schema_fields(candidate):
 
     result = dict(objects=[keep(o, {"name", "recognition"}, "objects", o["name"]) for o in candidate["objects"]],
                   entries=[])
-    frame_keys = {"description", "unit", "origin", "x_axis", "y_axis", "extent", "coordinates"}
     if "frame" in candidate:
-        result["frame"] = keep(candidate["frame"], frame_keys, "frame")
+        result["frame"] = keep(candidate["frame"], set(FRAME_SCHEMA_FIELDS), "frame")
     for entry in candidate["entries"]:
         keys = {"name", "kind", "definition", "actor"}
         if entry["kind"] in SEQUENCES:
@@ -339,14 +368,15 @@ def invalid_constant(token):
 
 
 def propose(client, form, prefix, questions, shown, banned, position):
-    """Ask for one format, correcting faults of the reply up to PROPOSAL_ATTEMPTS. Return the candidate (or None) and details.
+    """Ask for one format in up to PROPOSAL_ATTEMPTS replies, sending every fault of a reply that is not the last back
+    for correction. Return the candidate of the attempt with the most surviving action entries, then the most surviving
+    entries (a later attempt wins a tie), or None when no attempt has one, and details.
 
     Attempt k is the stage "format_proposal" at position (task and trial) with format form and attempt k.
     """
     prompt = proposal_prompt(form, prefix, questions, banned, shown)
     attempts = []
     best = None
-    requested_repairs = set()
     for attempt in range(PROPOSAL_ATTEMPTS):
         removed = []
         raw = None
@@ -367,15 +397,13 @@ def propose(client, form, prefix, questions, shown, banned, position):
         except ValueError as error:
             reason = str(error)
         attempts.append(dict(reason=reason, removed=removed))
-        kinds = {"vocabulary" if r["reason"].startswith("answer vocabulary:") else "structure" for r in removed}
         if candidate is not None:
-            if best is None or len(removed) <= len(attempts[best[0]]["removed"]):
-                best = attempt, candidate
-            if not (kinds - requested_repairs):
-                break
-        if "vocabulary" in kinds and "vocabulary" in requested_repairs:
+            # Rank by surviving action entries, then surviving entries; a later attempt wins a tie.
+            rank = sum("actor" in e for e in candidate["entries"]), len(candidate["entries"])
+            if best is None or rank >= best[2]:
+                best = attempt, candidate, rank
+        if (not removed and reason is None) or attempt == PROPOSAL_ATTEMPTS - 1:
             break
-        requested_repairs.update(kinds)
         faults = []
         for loss in removed:
             item = loss["item"]

@@ -6,14 +6,11 @@ from statistics import mean
 
 from ...readouts import forced_choice
 from ...readouts.inputs import with_question
-from ...vlm.client import TransportFailure, join, ordered_map
+from ...vlm.client import MAX_OUTPUT_TOKENS, TransportFailure, join, ordered_map
 from .proposer import SEQUENCES, require
 
 
 READINGS_PER_FORM = 3
-MIN_READING_TOKENS = 3000
-READING_BASE_TOKENS = 512
-TOKENS_PER_SLOT = 16
 READING_ATTEMPTS = 2
 
 
@@ -121,6 +118,38 @@ def validate(record, candidate, count, diagnostics):
     return result
 
 
+def recorded_length(entry, value):
+    """Return how many items a validated value of a collection entry holds: those of a list of items, one for a single
+    item, none for an undetermined value."""
+    if value is None:
+        return 0
+    return len(value) if isinstance(value, list) and not valid_item(value, entry["item_kind"], entry) else 1
+
+
+def undetermined_slots(notes, candidate, count, lengths):
+    """Return how many slots of one reply are undetermined, from its diagnostics notes (validate) for a format candidate
+    and count displayed pictures.
+
+    An undetermined item, in a series or as a single value, is one slot; an undetermined or missing per_picture value
+    is count slots; an undetermined or missing collection is as many slots as the most items any reply of the same
+    sample holds for it (lengths, by entry name), and at least one: the fewest it can have.
+    """
+    kinds = {entry["name"]: entry["kind"] for entry in candidate["entries"]}
+    slots = 0
+    for note in notes:
+        if note["kind"] != "undetermined_value":
+            continue
+        if "item" in note:
+            slots += 1
+        elif kinds[note["entry"]] == "per_picture":
+            slots += count
+        elif kinds[note["entry"]] == "collection":
+            slots += max(1, lengths[note["entry"]])
+        else:
+            slots += 1
+    return slots
+
+
 def render(record, candidate, stimulus):
     lines = [f"These entries describe one {stimulus}:"]
     for obj in candidate.get("objects", []):
@@ -154,22 +183,20 @@ def reading_request(candidate, count, caption=None, question_picture=False):
     entries = candidate["entries"]
     description = candidate
     template = {}
-    slots = 0
     for entry in entries:
         declared = entry["kind"]
         hint = item_hint(entry)
         size = count if declared == "per_picture" else 1
         template[entry["name"]] = [hint] * size if declared in SEQUENCES else hint
-        slots += size
     opening = caption + "\n\n" if caption else ""
     shown = f" The question picture is not one of the {count} displayed pictures." if question_picture else ""
     prompt = (opening + f"Read the supplied stimulus ({count} displayed picture(s)) into this description.{shown}\n"
               + json.dumps(description) + "\nReturn the template keys with observed values. "
-              "Use one item per displayed picture for per_picture. For collection return the observed "
+              "Use one item per displayed picture for an entry of kind per_picture. For collection return the observed "
               "items in the defined order, or [] for an empty collection. Apply the declared frame and "
               "coordinate convention to positions and segment endpoints. Preserve observed cardinality. "
-              "Use null for an undetermined observation. Return only the filled JSON object.\n" + json.dumps(template))
-    return prompt, slots
+              "Use null for an undetermined observation. Return only the filled template.\n" + json.dumps(template))
+    return prompt
 
 
 def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rating=None, *, position):
@@ -181,8 +208,9 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
     is then rated on the participant questions after prefix (the instructions with their pictures), with
     the question picture where there is one, as the stage "reading_rating" with the trial and reading.
 
-    A transport failure leaves the sample without a reading; it is not shown to the model as a fault.
-    Return the rows (trial id and its readings) and the issues by trial.
+    A sample keeps, of its replies with an observed value, the one with the fewest undetermined slots
+    (undetermined_slots; a later reply wins a tie). A transport failure leaves the sample without a reading; it is not
+    shown to the model as a fault. Return the rows (trial id and its readings) and the issues by trial.
     """
     def sample(job):
         index, reading = job
@@ -190,21 +218,19 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
         candidate = candidates[index]
         shown = stimuli[index]
         count = shown.frame_count
-        text, slots = reading_request(candidate, count, shown.caption, bool(shown.question_parts))
+        text = reading_request(candidate, count, shown.caption, bool(shown.question_parts))
         prompt = join(reading_prefix, shown.parts, text)
         diagnostics = []
         faults = []
-        params = dict(max_tokens=max(MIN_READING_TOKENS, READING_BASE_TOKENS + slots * TOKENS_PER_SLOT))
-        best = None
-        selected_attempt = None
+        params = dict(max_tokens=MAX_OUTPUT_TOKENS)
+        validated = []
         for attempt in range(1, READING_ATTEMPTS + 1):
             notes = []
             try:
                 record = validate(client.json(prompt, position=dict(where, stage="format_reading", attempt=attempt),
                                               **params), candidate, count, notes)
+                validated.append((attempt, record, notes))
                 has_observation = any(map(observed, record.values()))
-                if has_observation:
-                    best, selected_attempt = record, attempt
                 problems = [n for n in notes if n["kind"] == "extra_key" or
                             n["kind"] == "undetermined_value" and n["reason"] != "reported_null"]
                 if not has_observation:
@@ -225,8 +251,14 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
                 break
             faults.append(fault)
             prompt = join(prompt, "\nRevise the reading using the supplied stimulus and template. Return the complete JSON object. Fault: " + fault)
-        if best is None:
+        kept = [reply for reply in validated if any(map(observed, reply[1].values()))]
+        if not kept:
             return dict(faults=faults, record=None, diagnostics=diagnostics)
+        lengths = {entry["name"]: max(recorded_length(entry, values[entry["name"]]) for _, values, _ in validated)
+                   for entry in candidate["entries"] if entry["kind"] == "collection"}
+        # The reply with the fewest undetermined slots; a later reply wins a tie.
+        selected_attempt, best, _ = min(kept, key=lambda reply: (undetermined_slots(reply[2], candidate, count, lengths),
+                                                                 -reply[0]))
         text = render(best, candidate, stimulus)
         result = dict(faults=faults, selected_attempt=selected_attempt, record=best, text=text,
                       diagnostics=diagnostics)

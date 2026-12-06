@@ -67,12 +67,20 @@ def sampling_parameters(thinking_switch):
 # Thinking follows the global switch VLM_THINKING (Settings.thinking) on every request that does not set
 # enable_thinking itself. With thinking on, a request's thinking_budget (or DEFAULT_THINKING_BUDGET) is sent; with
 # thinking off no budget is sent, so the body is the same as a request that never named one.
-# The budget of every main-model request with the switch on (components 0, 1, 4, 5, the state scores and 6); loose
-# for the thinking pilot (2026-12-03), to be set from the measured use.
-DEFAULT_THINKING_BUDGET = 16000
-JSON_OUTPUT_TOKENS = 1024
+# The service's limits, probed on 2026-12-06 with qwen3.8-flash: max_tokens is refused above 131072, thinking on or off
+# ("Range of max_tokens should be [1, 131072]"), and thinking_budget above 262144 ("... not greater than 262144"); both
+# maxima are accepted together, and reasoning tokens do not count against max_tokens. Every limit below is set to
+# them, so no reply or thinking is cut off by a lower limit of ours.
+MAX_OUTPUT_TOKENS = 131072
+MAX_THINKING_BUDGET = 262144
+# The budget of every request with thinking on that does not set its own (components 0, 1, 4, 5, the state scores
+# and 6 with the switch on).
+DEFAULT_THINKING_BUDGET = MAX_THINKING_BUDGET
+JSON_OUTPUT_TOKENS = MAX_OUTPUT_TOKENS
 MIN_OPTIONS = 2
 MAX_OPTIONS = 20
+# An option question reads its answer from the first token's log probabilities, so its reply is one token and it
+# cannot think.
 OPTION_OUTPUT_TOKENS = 1
 # Option questions are asked in this many cyclic orders of their options, averaged, to reduce order bias.
 OPTION_ROTATIONS = 2

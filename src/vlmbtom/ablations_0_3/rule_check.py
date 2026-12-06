@@ -7,10 +7,11 @@ a stated "yes" (the rule is followed) or "no" (broken). A reading that breaks ru
 (reweighting), never read again.
 """
 from vlmbtom.readouts.bayesian import thinking_json
-from vlmbtom.vlm.client import join, ordered_map
+from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS, MAX_THINKING_BUDGET, join, ordered_map
 
-# Thinking tokens for the rules reply and for each reading's check reply.
-RULE_CHECK_THINKING_BUDGET = 8000
+# Thinking tokens for the rules reply and for each reading's check reply: the service's maximum (the reply room after
+# thinking is too, MAX_OUTPUT_TOKENS).
+RULE_CHECK_THINKING_BUDGET = MAX_THINKING_BUDGET
 MIN_RULES = 1
 MAX_RULES = 10
 ANSWERS = ("yes", "no")
@@ -104,7 +105,8 @@ def check_prompt(rules, text, pictures):
 def request_rules(client, prefix, environment, pictures, position):
     """Ask for the rules of one trial at position (task and trial). Return the rules and an error or None."""
     return thinking_json(client, rules_prompt(prefix, environment, pictures), ("rules",), RULE_CHECK_THINKING_BUDGET,
-                         check_rules, "rules", position=dict(position, stage="rule_check", request="rules"))
+                         check_rules, "rules", MAX_OUTPUT_TOKENS,
+                         position=dict(position, stage="rule_check", request="rules"))
 
 
 def request_check(client, rules, text, pictures, position):
@@ -112,7 +114,7 @@ def request_check(client, rules, text, pictures, position):
     and an error or None."""
     return thinking_json(client, check_prompt(rules, text, pictures), ("answers",) if pictures == 1 else ("steps",),
                          RULE_CHECK_THINKING_BUDGET, lambda reply: check_answers(reply, rules, pictures), "rule-check",
-                         position=dict(position, stage="rule_check", request="answers"))
+                         MAX_OUTPUT_TOKENS, position=dict(position, stage="rule_check", request="answers"))
 
 
 def check_trials(client, ids, headers, environments, readings, indices, pictures, failures, position):

@@ -4,7 +4,7 @@
 
 ## 请求
 
-`VLMClient.chat` 将 `VLMClient.model_id` 给出的模型名和消息发送至 `/chat/completions`。每个请求都在请求体顶层带上下列采样设置；调用时设置其中任一项会在发送前报错。每个请求在某次运行的某个位置上发出，种子为 `request_seed(run, position)`（见[运行、位置与回复缓存](#runs-positions-and-the-reply-cache)）；调用时自行传入种子会被拒绝，重复采样各在自己的位置上发出。`enable_thinking` 默认取全局开关 `VLM_THINKING`（未设为 1 时关闭）。开思考时在请求体顶层发送该调用的 `thinking_budget`（默认 `DEFAULT_THINKING_BUDGET`，16,000），关闭时不发送。`score_options` 始终发送 `enable_thinking=False`，因为它从第一个输出 token 读字母概率。开思考的消融自行设置 `enable_thinking=True`。
+`VLMClient.chat` 将 `VLMClient.model_id` 给出的模型名和消息发送至 `/chat/completions`。每个请求都在请求体顶层带上下列采样设置；调用时设置其中任一项会在发送前报错。每个请求在某次运行的某个位置上发出，种子为 `request_seed(run, position)`（见[运行、位置与回复缓存](#runs-positions-and-the-reply-cache)）；调用时自行传入种子会被拒绝，重复采样各在自己的位置上发出。`enable_thinking` 默认取全局开关 `VLM_THINKING`（未设为 1 时关闭）。开思考时在请求体顶层发送该调用的 `thinking_budget`（默认 `DEFAULT_THINKING_BUDGET`，262,144），关闭时不发送。服务的上限（2026-12-06 探测）为 `max_tokens` 131,072（`MAX_OUTPUT_TOKENS`）和 `thinking_budget` 262,144（`MAX_THINKING_BUDGET`），开不开思考都一样，且推理 token 不计入 `max_tokens`；客户端的默认值即为这两个上限。`score_options` 始终发送 `enable_thinking=False`，因为它从第一个输出 token 读字母概率。开思考的消融自行设置 `enable_thinking=True`。
 
 | 字段（`SAMPLING_PARAMETERS`） | 取值 |
 | --- | --- |
@@ -20,7 +20,7 @@
 | 方法 | 请求与结果 |
 | --- | --- |
 | `text` | 提示可以是文字（图片作为编号帧放在前面），也可以是文字与 `Picture` 片段的列表，按顺序发送，每张图片跟在其标签之后；动图按全部帧发送并逐帧标注。返回回答文本。 |
-| `json` | 传入 `response_format={"type":"json_object"}`，将回答解析为 JSON。默认输出上限为 1,024 个 token。 |
+| `json` | 传入 `response_format={"type":"json_object"}`，将回答解析为 JSON。默认输出上限为 131,072 个 token（`JSON_OUTPUT_TOKENS`，即服务的上限）。 |
 | `score_options` | 为 2 至 20 个选项依次分配字母，设置 `logprobs=True` 和 `top_logprobs=5`，只生成一个答案 token。项目中每道选项题都按 `OPTION_ROTATIONS`（2）种循环顺序提问并取平均。 |
 
 每轮轮换中，客户端先去掉候选 token 两端的空白，再取每个选项字母对应的最高概率。若有字母未出现在五个候选中，就将剩余概率均分给这些字母，每个字母所得不超过返回的最小概率，并将结果标为未完整覆盖、记录缺失的选项名称。客户端在每轮内归一化，按初始选项顺序对齐后求平均。选项总权重为零时会报错。服务最多返回五个候选，因此超过五个选项的答案永远无法完整覆盖。被试问题的答案未完整覆盖时记为缺失并计数，绝不填补；固定读图器使用这一均分估计（`baker1` 物体裁图有七个标签）。关键步骤问题使用 `bound_missing=True`，此时每个缺失字母取返回的最小概率（第五高），即其上界。服务文档没有说明返回的对数概率是在 temperature、`top_p` 和 `top_k` 之前还是之后取得。

@@ -12,10 +12,11 @@ import json
 from vlmbtom.readouts.bayesian import thinking_json
 from vlmbtom.representation.format_choice.comparison import valid_item
 from vlmbtom.representation.format_choice.proposer import SEQUENCES
-from vlmbtom.vlm.client import join, ordered_map
+from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS, MAX_THINKING_BUDGET, join, ordered_map
 
-# Thinking tokens for each reading's picture-agreement reply.
-PICTURE_AGREEMENT_THINKING_BUDGET = 8000
+# Thinking tokens for each reading's picture-agreement reply: the service's maximum (the reply room after thinking is
+# too, MAX_OUTPUT_TOKENS).
+PICTURE_AGREEMENT_THINKING_BUDGET = MAX_THINKING_BUDGET
 ANSWERS = ("yes", "no")
 # After the pictures and their caption: what the claims need, then the claims and the task.
 TASK = """
@@ -103,7 +104,7 @@ def request_agreement(client, prefix, shown, candidate, listed, named, position)
     Return the answers and an error or None."""
     return thinking_json(client, agreement_prompt(prefix, shown, candidate, listed, named), ("answers",),
                          PICTURE_AGREEMENT_THINKING_BUDGET, lambda reply: check_answers(reply, len(listed)),
-                         "picture-agreement", position=dict(position, stage="picture_agreement"))
+                         "picture-agreement", MAX_OUTPUT_TOKENS, position=dict(position, stage="picture_agreement"))
 
 
 def check_trials(client, ids, headers, stimuli, environments, records, indices, formats, failures, position):

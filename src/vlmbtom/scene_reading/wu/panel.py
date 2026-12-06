@@ -2,12 +2,15 @@
 
 from PIL import Image
 
+from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS
+
 PANEL = 'The panel to the right of the grid shows "time left:" with a number below it and "result:" with a word below it, or nothing below it. It may also show one other line of text. Reply as JSON: {"time_left": int, "result": str or null, "other": str or null}'
 HELD_BOX = "Does the black square in this image have a blue outline?"
 
 # Square request resolution for player and box crops.
 CROP_SIZE = (320, 320)
-PANEL_JSON_TOKENS = 100
+# Reply room for the panel's JSON: the service's maximum.
+PANEL_JSON_TOKENS = MAX_OUTPUT_TOKENS
 
 
 def save_crop(image, path):

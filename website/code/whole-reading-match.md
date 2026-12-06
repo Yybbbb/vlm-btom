@@ -1,6 +1,6 @@
 # Whole-reading match (the A/B check)
 
-Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)), run by `run_ablations_0_3` on the main model's saved readings (`src/vlmbtom/ablations_0_3/whole_reading_match.py`), after the rule check and picture agreement when they are run. One option question per reading, thinking off.
+Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)), run by `run_ablations_0_3` on the main model's saved readings (`src/vlmbtom/ablations_0_3/whole_reading_match.py`), after the rule check and picture agreement when they are run. One option question per reading, thinking off: it reads the answer letter from the first output token (one output token), so it cannot think.
 
 | Request | Input, in order | Question | Answer |
 | --- | --- | --- | --- |

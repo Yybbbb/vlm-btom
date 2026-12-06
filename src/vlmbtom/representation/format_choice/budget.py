@@ -48,7 +48,8 @@ class LimitedClient(VLMClient):
                     prompt += len(part["text"].encode())
                 else:
                     prompt += max(EXPLICIT_MAX_PIXELS_THRESHOLD // PIXELS_PER_TOKEN, self.settings.image_min_tokens) + IMAGE_OVERHEAD
-        output = body["max_tokens"]
+        # max_tokens bounds the reply after thinking; a thinking request can also spend its thinking budget.
+        output = body["max_tokens"] + body.get("thinking_budget", 0)
         with self.budget_lock:
             while prompt > self.remaining[0] or output > self.remaining[1]:
                 if not self.in_flight:

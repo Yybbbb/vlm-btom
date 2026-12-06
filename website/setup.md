@@ -39,7 +39,7 @@ Set the connection variables below in the project-root `.env` or shell. Shell va
 | `VLM_THINKING` | `0` | Global thinking switch, `0` or `1`. Sets `enable_thinking` on every request that does not set it itself (option-probability questions always have it off; ablations that think say so themselves). Runs with `1` write to `outputs/models/<model>-thinking/`. |
 | `WU_REPO` | `data/external/counterfactual_agents` | Wu dataset checkout |
 | `FORMAT_CHOICE_PROMPT_TOKEN_LIMIT` | Unset | Cumulative prompt-token cap for new format-choice client requests |
-| `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | Unset | Independent cumulative completion-token cap |
+| `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | Unset | Independent cumulative completion-token cap. Until its usage is known, each request reserves its `max_tokens` plus, with thinking on, its thinking budget (131,072 + 262,144 for proposals and readings), since thinking does not count against `max_tokens`; a cap below one request's reservation admits no request |
 | `FORMAT_CHOICE_USAGE_LOG` | Beside the cache, per endpoint and model | Ledger of reported usage when either limit is set. Use one active budget client per ledger. An explicit path selects the ledger shared by runs. |
 
 With both limits unset, usage is uncapped and the client opens no ledger. The reply database only resumes a crashed run: a stored reply answers only the same model, run name, position and request ([runs and the reply cache](code/client.md#runs-positions-and-the-reply-cache)).
