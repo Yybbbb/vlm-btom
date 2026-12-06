@@ -195,7 +195,7 @@ def reading_request(candidate, count, caption=None, question_picture=False):
               "Use one item per displayed picture for an entry of kind per_picture. For collection return the observed "
               "items in the defined order, or [] for an empty collection. Apply the declared frame and "
               "coordinate convention to positions and segment endpoints. Preserve observed cardinality. "
-              "Use null for an undetermined observation. Return only the filled template.\n" + json.dumps(template))
+              "Use null for an undetermined observation. Return only the filled JSON template.\n" + json.dumps(template))
     return prompt
 
 
