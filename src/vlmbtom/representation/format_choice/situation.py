@@ -6,13 +6,15 @@ author wrote after seeing the whole trial, and every object or entry named in re
 the key-step reply gave as showing the agent's action), whatever its kind.
 
 Of the other entries they keep only
-- series, cut at the step: an entry recorded per picture or, in a trial of several pictures, a
-  collection with one item per picture;
+- series, cut at the step: an entry recorded per picture (a list of items, or undetermined) or, in a
+  trial of several pictures, a collection with one item per picture;
 - entries without an actor holding a position or segment, or a collection of them (a layout such as
   walls), shown whole.
-Every other entry is left out: a single number, boolean or enum, a collection of other items, and an
-entry with an actor that is not a series. Facts from before the action that are not positions or
-segments (which truck is in which spot) are left out with them: a loss by design, not a leak.
+Every other entry is left out: a single number, boolean, enum or relation, a collection of other
+items, and an entry with an actor that is not a series. Facts from before the action that are not
+positions or segments (which truck is in which spot) are left out with them: a loss by design, not a
+leak. A per-picture entry holding one item of its kind (a reply of one item, kept for a trial of one
+picture) is not a series: it is kept or left out as a single value of that kind.
 
 Known open gap, not fixed: entries are kept by kind, not by the time they describe.
 - A kept position or segment can be where an agent ended up or its whole path, recorded as one value
@@ -24,6 +26,8 @@ The only guard is revealing, which the VLM writes and can miss. The texts' openi
 entries describe the ... before ... acts", "... up to picture ...") are therefore not guaranteed.
 """
 import json
+
+from .comparison import valid_item
 
 FRAME_FIELDS = ("unit", "origin", "x_axis", "y_axis", "extent", "coordinates")
 GEOMETRY = ("position", "segment")
@@ -48,10 +52,12 @@ def _entry(entry, value):
 
 
 def is_series(entry, value, pictures):
-    """Return whether an entry's value counts as per picture: recorded per picture or, in a trial of
-    several pictures, a collection with one item per picture."""
-    return entry["kind"] == "per_picture" or (
-        pictures > 1 and entry["kind"] == "collection" and isinstance(value, list) and len(value) == pictures)
+    """Return whether an entry's value counts as per picture: recorded per picture and not itself one
+    determined item of its item kind, or, in a trial of several pictures, a collection with one item per
+    picture."""
+    if entry["kind"] == "per_picture":
+        return value is None or not valid_item(value, entry["item_kind"], entry)
+    return pictures > 1 and entry["kind"] == "collection" and isinstance(value, list) and len(value) == pictures
 
 
 def _values(record, candidate, revealing, pictures):
@@ -72,9 +78,9 @@ def _values(record, candidate, revealing, pictures):
 def environment(record, candidate, stimulus, agent, revealing=(), pictures=1):
     """Render object names, frame and the kept entries without an actor, for the text before the agent acts.
 
-    A series shows only its value at the first picture; a per_picture value that is not a list
-    cannot be placed in time and shows as undetermined. The opening line says the entries describe
-    the stimulus before agent acts; a kept entry can still carry hindsight (module docstring).
+    A series shows only its value at the first picture, or undetermined when it has none. The opening
+    line says the entries describe the stimulus before agent acts; a kept entry can still carry
+    hindsight (module docstring).
     """
     lines = [f"These entries describe the {stimulus} before {agent} acts. "
              "Entries recorded per picture give the first picture only:", *_layout(candidate, revealing)]

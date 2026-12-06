@@ -76,7 +76,7 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 
 | 输入 | 发送给 VLM 的内容 |
 | --- | --- |
-| `frames` | 说明文字及该试次按顺序排列的全部帧：Wu 9–22 帧，`baker1` 2–33 帧，其余任务一帧。`baker1` 在最后附上被试作答时看到的图片，并加以说明。格式提案和读图使用相同的图片。 |
+| `frames` | 说明文字及该试次按顺序排列的全部帧：Wu 9–22 帧，`baker1` 2–33 帧，其余任务一帧。`baker1` 在最后附上被试作答时看到的图片，并加以说明。格式提案和读图使用相同的图片；格式提案还会说明图片的像素尺寸。 |
 | 指导语 | 每个请求都带 CogGym 规则发送的指导语材料（[规则及各任务省去的内容](tasks.md#differences-from-participant-materials)）。回答被试问题的请求（仅 VLM、评分一致性消融）把各模块的图片附在其文字之后，标为 Instruction picture N，动图按全部帧发送；模型组件的请求在每张图处写“[picture not shown]”。 |
 | 读法文本 | 仅评分一致性消融：一份读法的文字，有答题图片时放在其后。首行说明刺激，其后为各物体及其识别线索、格式有坐标系时的坐标系，以及各条目的取值或“undetermined”及其定义，条目有 `actor` 或自带坐标约定时一并列出。 |
 

@@ -76,7 +76,7 @@ Inference reads `ratings.json` and `representation/` of the `run_task` run and w
 
 | Input | What reaches the VLM |
 | --- | --- |
-| `frames` | Caption and every frame of the trial, in order: 9–22 for Wu, 2–33 for `baker1`, one otherwise. `baker1` adds the picture participants saw next to the questions, last, and says so. Format proposals and readings receive the same pictures. |
+| `frames` | Caption and every frame of the trial, in order: 9–22 for Wu, 2–33 for `baker1`, one otherwise. `baker1` adds the picture participants saw next to the questions, last, and says so. Format proposals and readings receive the same pictures; the format proposal also states the pictures' pixel size. |
 | Instructions | Every request carries the instruction material that CogGym's rule sends ([the rule and what each task leaves out](tasks.md#differences-from-participant-materials)). Requests that answer the participant questions (VLM alone, the rating-agreement ablation) have each module's pictures after its text, each labelled Instruction picture N, an animated GIF as all its frames; parts of the model have “[picture not shown]” at each picture. |
 | Reading text | Rating-agreement ablation only: one reading's text, after the question picture where there is one: a line naming the stimulus, each object with its recognition cue, the coordinate frame if the format has one, and each entry's value or “undetermined” with its definition, its `actor` and its own coordinate convention where given. |
 

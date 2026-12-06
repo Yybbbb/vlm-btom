@@ -36,6 +36,8 @@ def valid_item(value, kind, entry):
         return number(value)
     if kind == "boolean":
         return type(value) is bool
+    if kind == "relation":
+        return isinstance(value, list) and len(value) == 3 and all(isinstance(v, str) and v.strip() for v in value)
     return value in entry["choices"]
 
 
@@ -58,8 +60,21 @@ def item_fault(item, kind, entry, candidate):
     return None
 
 
+def evidence(value):
+    """Return value as a diagnostic records it: itself if it is valid JSON, else its repr."""
+    try:
+        json.dumps(value, allow_nan=False)
+        return value
+    except ValueError:
+        return repr(value)
+
+
 def validate(record, candidate, count, diagnostics):
-    """Keep well-typed siblings and the actual shape, marking individual bad items unknown."""
+    """Keep well-typed siblings and the actual shape, marking individual bad items unknown.
+
+    A per_picture value without one item for each of the count displayed pictures (a list of another length, or a
+    single item when count > 1) is undetermined as a whole (reason wrong_length).
+    """
     require(isinstance(record, dict), "expected a JSON object of read values")
     entries = candidate["entries"]
     expected = {e["name"] for e in entries}
@@ -81,6 +96,14 @@ def validate(record, candidate, count, diagnostics):
         scalar = valid_item(value, kind, entry)
         many = isinstance(value, list) and not scalar and (
             sequence or not value or any(valid_item(v, kind, entry) for v in value))
+        # A single item passes this check only with at most one picture (count 0 or 1).
+        if declared == "per_picture" and (many or count > 1):
+            length = len(value) if many else 1
+            if length != count:
+                diagnostics.append(dict(kind="undetermined_value", entry=name, reason="wrong_length", length=length,
+                                        expected=count, value=evidence(value)))
+                result[name] = None
+                continue
         values = value if many else [value]
         actual = "single"
         if many:
@@ -91,12 +114,8 @@ def validate(record, candidate, count, diagnostics):
         for i, item in enumerate(values):
             reason = "reported_null" if item is None else item_fault(item, kind, entry, candidate)
             if reason:
-                try:
-                    json.dumps(item, allow_nan=False)
-                    evidence = item
-                except ValueError:
-                    evidence = repr(item)
-                diagnostics.append(dict(kind="undetermined_value", entry=name, item=i, reason=reason, value=evidence))
+                diagnostics.append(dict(kind="undetermined_value", entry=name, item=i, reason=reason,
+                                        value=evidence(item)))
             checked.append(None if reason else item)
         result[name] = checked if many else checked[0]
     return result
@@ -123,7 +142,8 @@ def item_hint(entry):
     kind = entry["item_kind"] if entry["kind"] in SEQUENCES else entry["kind"]
     if kind == "enum":
         return "replace with one of " + json.dumps(entry["choices"])
-    return {"number": 0, "boolean": False, "position": [0, 0], "segment": [[0, 0], [0, 0]]}[kind]
+    return {"number": 0, "boolean": False, "position": [0, 0], "segment": [[0, 0], [0, 0]],
+            "relation": ["subject", "relation", "object"]}[kind]
 
 
 def reading_request(candidate, count, caption=None, question_picture=False):
@@ -188,7 +208,8 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
                 problems = [n for n in notes if n["kind"] == "extra_key" or
                             n["kind"] == "undetermined_value" and n["reason"] != "reported_null"]
                 if not has_observation:
-                    fault = "every read value is undetermined"
+                    # Values undetermined for another reason than a reported null are named, to be corrected.
+                    fault = "every read value is undetermined" + (": " + json.dumps(problems) if problems else "")
                 elif problems:
                     fault = json.dumps(problems)
                 else:
