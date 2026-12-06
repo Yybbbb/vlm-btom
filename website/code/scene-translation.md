@@ -71,7 +71,7 @@ Each request is asked at the position `stage="scene_translation"` with the task,
 
 ## Records and leaves {#records}
 
-One record per reading: `scene` (`drawing.true_scene`'s layout, derived Wu fields included; a blank value is null), `tags` (`{leaf path: tag}` for every leaf the translator wrote), `faults` (the structure faults left after the correction) and `mode`. A reply still invalid after its correction, or failed in transport, gives `scene` null and `tags` `{}` with its faults; it is never replaced by a default. A grouped translation that stopped also keeps `parts`, the valid parts translated before the failing one (`{part: {"scene", "tags"}}`), for diagnosis only.
+One record per reading: `scene` (`drawing.true_scene`'s layout, derived Wu fields included; a blank value is null), `tags` (`{leaf path: tag}` for every leaf the translator wrote), `faults` (the structure faults left after the correction), `mode` and `text_sha256` (the SHA-256 of the reading's text, `text_hash`, so that render and compare refuses translations of other texts). A reply still invalid after its correction, or failed in transport, gives `scene` null and `tags` `{}` with its faults; it is never replaced by a default. A grouped translation that stopped also keeps `parts`, the valid parts translated before the failing one (`{part: {"scene", "tags"}}`), for diagnosis only.
 
 `leaves(scene)` yields every leaf with its path. A leaf is null, a boolean, a number, a string, or a list of exactly two numbers (a cell or point); objects and other lists are recursed into. Paths join keys and list indices with `/`: `frames/3/red`, `display/2/time_left`, `trucks/1/cell`, `path/4`, `eating`. A null where the layout has a list or object is one blank leaf at that path; an empty list has no leaf.
 
@@ -97,6 +97,8 @@ One record per reading: `scene` (`drawing.true_scene`'s layout, derived Wu field
 | `aboody2` | Whether the route goes to the map (`fetched_map`); the route's curve is not in the layout, and its stops (ship, map, beach) are layout fields |
 
 A record without a scene is not graded: every result is null and `error` gives its faults. Grade paths are those of the matched scenes.
+
+The grader's form and comparison are public for [render and compare](render-and-compare.md), which compares translations with other reference scenes: `graded_form` puts a scene, with a record's tags, in the grader's form (the `aboody1` eggs and the unordered lists as above), and `compare` gives each leaf's outcome against any reference scene in that form; `grade` uses both.
 
 ## Running {#running}
 

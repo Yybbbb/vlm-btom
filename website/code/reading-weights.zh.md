@@ -16,7 +16,8 @@ uv run --no-sync python -m vlmbtom.commands.run_ablations_0_3 [<task> ...] --abl
 | `picture_agreement` | 3 | 读法的等权 | 6 行 | 每份有断言的读法一个（[图像一致性](picture-agreement.zh.md)） |
 | `whole_reading_match` | 3 | 读法的等权 | 1 行 | 每份读法两个（[整份读法匹配](whole-reading-match.zh.md)） |
 | `behaviour_explanation` | | 读法的等权 | 1 行 | 无 |
-| `rule_check` 与 `picture_agreement` 或 `whole_reading_match` 同时运行 | 2 与 3 | 读法的等权 | 每一对 6 行（[组合](#combinations)） | 两项检查之外不另发 |
+| `render_and_compare_one_request`、`render_and_compare_grouped` | 3 | 读法的等权 | 各 18 行（[渲染比对](render-and-compare.zh.md#rows)） | 无；须先运行 `run_scene_translation` |
+| `rule_check` 与 `picture_agreement`、`whole_reading_match` 或 `render_and_compare_<mode>` 同时运行 | 2 与 3 | 读法的等权 | 每一对 6 行，渲染比对为 12 行（[组合](#combinations)） | 两项检查之外不另发 |
 
 每一行都是主模型的行（`all_formats_mixed`，γ = 1），用主模型自己的代码，从主模型已保存的组件 6 记录、状态和先验重算，只改变该消融替换的内容；在任何格式中都没有可用读法的试次按先验预测（`prior_fallback`），与主模型相同。随后每一行都与主模型比较（[结果行与输出](#rows)）。
 
@@ -35,6 +36,7 @@ uv run --no-sync python -m vlmbtom.commands.run_ablations_0_3 [<task> ...] --abl
 | `picture_agreement`（组件 3） | 取自其[图像一致性](picture-agreement.zh.md)检查：共回答 n 条断言，其中 v 条为“no”（图中看不出该断言）。ε^v 或 ε^(v/n)，与规则检查相同。 | `picture_agreement_by_count_eps_<ε>` 与 `picture_agreement_by_share_eps_<ε>`：共六种 |
 | `whole_reading_match`（A/B 检查，组件 3） | w = P(Yes)，取自其[整份读法匹配](whole-reading-match.zh.md)：每种选项顺序内在两个字母间归一化“Yes”，再对两种顺序取平均；连续取值，不用 ε | `whole_reading_match` |
 | `behaviour_explanation` | w ∝ P(a ∣ z) = Σₘ P(m) P(a ∣ m, z)，即主模型记录中该读法在 γ = 1 时的边际似然；连续取值，不用 ε | `behaviour_explanation` |
+| `render_and_compare_<mode>`（组件 3） | 取决于该读法的[翻译场景](scene-translation.zh.md)与试次的吻合程度：其绘图与图片比较，或其场景与其他格式读法的共识或真实场景比较；exp(−(e − e_min) / (τ · s))、排名或只取最佳（[渲染比对](render-and-compare.zh.md)） | `render_and_compare_<mode>_<design>`：每种模式十八种 |
 
 | 规则 | 说明 |
 | --- | --- |
@@ -46,21 +48,22 @@ uv run --no-sync python -m vlmbtom.commands.run_ablations_0_3 [<task> ...] --abl
 
 ## 组合 {#combinations}
 
-`rule_check` 与某项组件 3 检查（`picture_agreement` 或 `whole_reading_match`）在同一次调用中运行时，每份读法另得到其两个权重之积。不增加请求：两个权重都是已算出的。
+`rule_check` 与某项组件 3 检查（`picture_agreement`、`whole_reading_match` 或 `render_and_compare_<mode>`）在同一次调用中运行时，每份读法另得到其两个权重之积。不增加请求：两个权重都是已算出的。
 
 | 规则 | 说明 |
 | --- | --- |
 | 权重 | w = w_rule · w_check（log w = log w_rule + log w_check），与[上文](#weights)相同，在该格式的读法之间重新归一化 |
-| 配对 | 只配对相应的权重方案：按个数配按个数，按比例配按比例，ε 相同；共六种。整份读法匹配没有计数方式也没有 ε：规则检查的六种各与 P(Yes) 相乘，共六种。 |
+| 配对 | 只配对相应的权重方案：按个数配按个数，按比例配按比例，ε 相同；共六种。整份读法匹配没有计数方式也没有 ε：规则检查的六种各与 P(Yes) 相乘，共六种。渲染比对：规则检查的六种各与其 `pictures` 行和 `scenes` 行相乘，每种模式十二种。 |
 | 没有结果 | 任一检查没有结果的读法，在组合中没有权重。 |
-| 不组合 | 行为加权；两项组件 3 检查之间。 |
+| 不组合 | 行为加权；各项组件 3 检查之间；渲染比对的其他行。 |
 
 | 权重方案（行名） | 其两个权重 |
 | --- | --- |
 | `rule_check_and_picture_agreement_by_count_eps_<ε>`、`rule_check_and_picture_agreement_by_share_eps_<ε>` | `rule_check_by_count_eps_<ε>` 与 `picture_agreement_by_count_eps_<ε>`；按比例同理 |
 | `rule_check_by_count_eps_<ε>_and_whole_reading_match`、`rule_check_by_share_eps_<ε>_and_whole_reading_match` | 该规则检查权重方案与 `whole_reading_match` |
+| `rule_check_<counting>_eps_<ε>_and_render_and_compare_<mode>_pictures`、`..._scenes` | 该规则检查权重方案与 `render_and_compare_<mode>_pictures`（或 `_scenes`） |
 
-全部读法权重消融一起运行时，共有 26 个读法权重行：单项 14 种（规则检查 6、图像一致性 6、整份读法匹配 1、行为加权 1）与组合 12 种。
+全部读法权重消融一起运行（含两种翻译模式）时，共有 86 个读法权重行：单项 50 种（规则检查 6、图像一致性 6、整份读法匹配 1、行为加权 1、渲染比对每种模式 18）与组合 36 种（图像一致性与整份读法匹配各 6，渲染比对每种模式 12）。
 
 ## 结果行与输出 {#rows}
 
@@ -77,16 +80,17 @@ uv run --no-sync python -m vlmbtom.commands.run_ablations_0_3 [<task> ...] --abl
 | `<row>/ratings.json` | 该行：试次 ID 以及逐试次一个答案字典（或 null）。 |
 | `rule_check/checks.json`、`picture_agreement/checks.json`、`whole_reading_match/checks.json` | 该检查的记录，见各自页面。 |
 | `rule_check/environments.json` | 每个试次的环境（没有环境时为 null）。 |
-| `<ablation>/reading_weights.json` | 读法权重消融，以及 `rule_check_and_picture_agreement/` 和 `rule_check_and_whole_reading_match/` 下的组合：逐权重方案，按格式和试次列出每份读法重新归一化后的权重（null 表示被排除：没有结果或没有后验；0.0 表示小到无法表示）。 |
+| `render_and_compare_<mode>/checks.json`、`errors.json`、`counts.json` | 每份读法的绘图、度量和逐叶结果；每一行的误差；每一行能加权和不能加权的读法数（按原因）（[渲染比对](render-and-compare.zh.md#outputs)）。 |
+| `<ablation>/reading_weights.json` | 读法权重消融，以及 `rule_check_and_picture_agreement/`、`rule_check_and_whole_reading_match/` 和 `rule_check_and_render_and_compare_<mode>/` 下的组合：逐权重方案，按格式和试次列出每份读法重新归一化后的权重（null 表示被排除：没有结果或没有后验；0.0 表示小到无法表示）。 |
 | `value_score/value.json` | 逐试次逐格式记录 P(a ∣ R)、条目数 C(R)，以及每个 λ 下的价值 V(R)、重新归一化的 exp(V(R)) 和最佳格式。 |
 | `rating_agreement/choices.json` | 每个试次选出的格式（未选出时为 null）。 |
 | `summary.md`、`summary.json` | 每一行的评分，以及每一行与主模型的配对差值。 |
 | `metrics.json`、`references.json`、`split_half.json` | 与主模型相同（[评分](scoring.zh.md)）。 |
-| `diagnostics.json` | 失败记录：`no_environment`（规则检查）、`no_rules`、`invalid_rule_check`、`invalid_picture_agreement`、`invalid_whole_reading_match`、`no_rating_agreement_choice`、`rating_agreement_choice_not_inferred`、`prior_fallback`、`zero_distribution_mass`。 |
+| `diagnostics.json` | 失败记录：`no_environment`（规则检查）、`no_rules`、`invalid_rule_check`、`invalid_picture_agreement`、`invalid_whole_reading_match`、`undrawable_translated_scene`、`no_rating_agreement_choice`、`rating_agreement_choice_not_inferred`、`prior_fallback`、`zero_distribution_mass`。 |
 
 `outputs/models/<model>[-thinking]/ablations_0_3.md` 列出每个任务的配对差值及两行各自的 r 与 MAE。
 
-`--pilot N`（仅用于 `rule_check`、`picture_agreement` 和 `whole_reading_match`）只问每个任务的前 N 个试次，将各检查的输出和 `diagnostics.json` 写入 `<task>/ablations_0_3/pilot/<ablation>/`，打印每项检查回答了多少份读法，不评分；正式运行给出试跑的 `--run` 即可复用其已存回复。
+`--pilot N`（仅用于 `rule_check`、`picture_agreement`、`whole_reading_match` 和 `render_and_compare_<mode>`）只问每个任务的前 N 个试次，将各检查的输出和 `diagnostics.json` 写入 `<task>/ablations_0_3/pilot/<ablation>/`，打印每项检查回答了多少份读法，不评分；正式运行给出试跑的 `--run` 即可复用其已存回复。渲染比对的试跑不发请求，比对的是场景翻译试跑的翻译。
 
 ## 请求 {#requests}
 

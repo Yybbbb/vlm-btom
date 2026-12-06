@@ -25,6 +25,7 @@
 | `rule_check.py` | `check_trials` | [规则检查](rule-check.zh.md)消融（组件 2）：每个试次的规则、每份读法的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `picture_agreement.py` | `claims`, `check_trials` | [图像一致性](picture-agreement.zh.md)消融（组件 3）：每份读法的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `whole_reading_match.py` | `check_trials` | [整份读法匹配](whole-reading-match.zh.md)消融（A/B 检查）：每份读法与图片相符的 P(Yes)。 |
+| `render_and_compare.py` | `ablation`, `compare_trial`, `consensus`, `log_weights` | [渲染比对](render-and-compare.zh.md)消融（组件 3），不发请求：把每份读法的翻译场景画出来与图片比较，或与其他格式的共识或真实场景逐叶比较；给出误差、权重、计数，以及每种翻译模式十八行。 |
 | `reweighting.py` | `answer_counts`, `check_weightings`, `match_weighting`, `behaviour_weighting`, `rule_check_combinations`, `reweighted` | 读法权重消融：权重 ε^v、ε^(v/n)、P(Yes) 或 P(a ∣ z)，以及规则检查与某项组件 3 检查的组合权重，在格式内重新归一化；再用这些权重重新混合各格式的模型。 |
 | `format_choice.py` | `value_score`, `rating_agreement` | 组件 0 的消融：按 V(R) 加权或选择格式，或取评分一致性所选的格式（[格式选择](reading-weights.zh.md#format-choice)）。 |
 | `reading_weights.py` | `run_check`, `weighted_rows`, `behaviour_explanation`, `combinations` | 组件 2–3 的消融：就主模型的读法发出某项检查，把结果变为各加权方式，并用每种加权方式重算主模型的行（[权重](reading-weights.zh.md#weights)）。 |

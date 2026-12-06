@@ -9,8 +9,12 @@ Each ablation adds rows that differ from the main model in one thing, each compa
 - picture_agreement (component 3): one request per reading; six rows;
 - whole_reading_match (component 3): two requests per reading (one option question in two orders); one row;
 - behaviour_explanation: no requests; one row.
+- render_and_compare_one_request, render_and_compare_grouped (component 3): the mode's saved scene translations
+  (run_scene_translation first) drawn and compared with the pictures, or compared with a reference scene; no requests;
+  eighteen rows each (render_and_compare.DESIGNS). Their translations are checked before any request is sent.
 With rule_check and a component 3 check run together, the rows of their combination are added without requests
-(rule_check_and_picture_agreement, rule_check_and_whole_reading_match; six rows each).
+(rule_check_and_picture_agreement, rule_check_and_whole_reading_match, rule_check_and_render_and_compare_<mode>; six
+rows each, twelve for render and compare).
 
 Thinking follows the global switch VLM_THINKING, which also picks the main model read (outputs/models/<model>[-thinking]/
 <task>/mental_states/, never written). The results go to <task>/ablations_0_3/<row>/ (ratings.json) and
@@ -19,13 +23,14 @@ main model to <task>/ablations_0_3/summary.md, every task's differences to outpu
 ablations_0_3.md. Every ablation whose rows were computed before is scored again beside the ones run now.
 
 --pilot N asks only the first N trials of each task and writes the checks' outputs to <task>/ablations_0_3/pilot/
-<ablation>/ without scoring; a full run given the pilot's --run reuses its stored replies.
+<ablation>/ without scoring; a full run given the pilot's --run reuses its stored replies. A render-and-compare pilot
+compares the first N trials of the scene translation pilot (scene_translation/pilot/translations.json).
 """
 import argparse
 import json
 from typing import Callable, NamedTuple
 
-from vlmbtom.ablations_0_3 import format_choice, reading_weights, report
+from vlmbtom.ablations_0_3 import format_choice, reading_weights, render_and_compare, report
 from vlmbtom.ablations_0_3.report import MAIN, Contrast
 from vlmbtom.ablations_4_7 import saved
 from vlmbtom.commands import add_run_option
@@ -59,10 +64,22 @@ ABLATIONS = {
        for check in reading_weights.CHECKS},
     "behaviour_explanation": Ablation(reading_weights.weighting_names("behaviour_explanation"),
                                       reading_weights.behaviour_explanation),
+    **{name: Ablation(render_and_compare.row_names(name), render_and_compare.ablation(name))
+       for name in render_and_compare.ABLATIONS},
 }
-# The combinations of the rule check with each component 3 check, computed when both are run together.
-COMBINATIONS = {f"rule_check_and_{check}": check for check in reading_weights.COMPONENT_3_CHECKS}
+# The combinations of the rule check with each component 3 check, computed when both are run together: the check, the
+# combination's rows, and the check's weightings each paired with each of the rule check's six (None where
+# reweighting.rule_check_combinations pairs them itself).
+COMBINATIONS = {
+    **{f"rule_check_and_{check}": (check, reading_weights.weighting_names(f"rule_check_and_{check}"), None)
+       for check in reading_weights.COMPONENT_3_CHECKS},
+    **{f"rule_check_and_{name}": (name, render_and_compare.combination_names(name),
+                                  render_and_compare.combined_rows(name)) for name in render_and_compare.ABLATIONS},
+}
 NEEDS_REQUESTS = reading_weights.CHECKS
+# The ablations a pilot runs: those that send requests, and render and compare, which compares the scene translation
+# pilot's translations.
+PILOTED = (*NEEDS_REQUESTS, *render_and_compare.ABLATIONS)
 
 
 def _computed(main, out, name, values, outputs, rows):
@@ -92,8 +109,12 @@ def run(task, ablations, client, pilot=None):
     main = saved.load(task)
     out = main.folder / report.OUTPUT
     failures = []
+    chosen = None if pilot is None else list(range(min(pilot, len(main.ids))))
+    # Render and compare reads saved scene translations: refuse missing or stale ones before any check sends a request.
+    for name in ablations:
+        if name in render_and_compare.ABLATIONS:
+            render_and_compare.inputs(main, name, chosen)
     if pilot is not None:
-        chosen = list(range(min(pilot, len(main.ids))))
         result = {}
         for name in ablations:
             _, outputs, _ = ABLATIONS[name].compute(main, failures, client, chosen)
@@ -112,10 +133,9 @@ def run(task, ablations, client, pilot=None):
         elif not _saved_rows(main, out, ablation.rows, rows):
             continue
         contrasts.extend(Contrast(name, row) for row in ablation.rows)
-    for name, check in COMBINATIONS.items():
-        names = reading_weights.weighting_names(name)
+    for name, (check, names, paired) in COMBINATIONS.items():
         if "rule_check" in ablations and check in ablations:
-            values, outputs, _ = reading_weights.combinations(main, weightings, check, failures)
+            values, outputs, _ = reading_weights.combinations(main, weightings, check, failures, paired)
             _computed(main, out, name, values, outputs, rows)
         elif not _saved_rows(main, out, names, rows):
             continue
@@ -137,8 +157,8 @@ def main():
     args = parser.parse_args()
     if any(task not in TASKS for task in args.tasks):
         parser.error("unknown task")
-    if args.pilot is not None and not set(args.ablations) <= set(NEEDS_REQUESTS):
-        parser.error(f"--pilot is for the ablations that send requests: {', '.join(NEEDS_REQUESTS)}")
+    if args.pilot is not None and not set(args.ablations) <= set(PILOTED):
+        parser.error(f"--pilot is for the checks: {', '.join(PILOTED)}")
     client = VLMClient(run=args.run)
     print(f"Run {args.run}. To resume it after a crash, run the same command again with --run {args.run}", flush=True)
     folder = None

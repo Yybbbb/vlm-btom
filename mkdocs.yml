@@ -55,6 +55,7 @@ plugins:
             Picture agreement: 图像一致性
             Whole-reading match: 整份读法匹配
             Scene translation: 场景翻译
+            Render and compare: 渲染比对
             Representation: 表征
             Scoring: 评分
             VLM client and configuration: VLM 客户端与配置
@@ -78,6 +79,7 @@ nav:
           - Picture agreement: code/picture-agreement.md
           - Whole-reading match: code/whole-reading-match.md
           - Scene translation: code/scene-translation.md
+          - Render and compare: code/render-and-compare.md
       - Scoring: code/scoring.md
       - VLM client and configuration: code/client.md
   - Proposal: proposal.md

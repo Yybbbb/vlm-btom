@@ -33,13 +33,16 @@ still fails after its correction.
 
 One record per reading: dict(scene=<the full scene; a blank value is None>, tags={leaf path: tag} for every leaf the
 translator wrote (the leaves of written(scene); derived leaves have no tag), faults=[the structure faults left after
-the correction], mode=<the mode>). A reply that still fails gives scene=None (tags {}) with its faults; it is never
-replaced by a default. A grouped record that stopped also has parts, the valid parts translated before the failing one
-({part: {"scene", "tags"}}), for diagnosis only. leaves(scene) defines the leaves and their paths.
+the correction], mode=<the mode>); translate_trials adds text_sha256, the SHA-256 of the reading's text
+(text_hash), so that render and compare can tell translations of other readings. A reply that still fails gives
+scene=None (tags {}) with its faults; it is never replaced by a default. A grouped record that stopped also has parts,
+the valid parts translated before the failing one ({part: {"scene", "tags"}}), for diagnosis only. leaves(scene)
+defines the leaves and their paths.
 
 Each request is asked at the position stage="scene_translation" with the task, trial, format, the reading's index in
 run_task, the group (grouped mode only) and the attempt, counted from 1.
 """
+import hashlib
 import json
 from statistics import mean
 from typing import NamedTuple
@@ -830,10 +833,16 @@ def saved_inputs(task, folder, pilot=None):
                   formats=by_format("formats", None), names=names)
 
 
+def text_hash(text):
+    """Return the SHA-256 of a reading's text, as hex."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def translate_trials(client, task, given, mode, failures, position):
     """Translate every reading of every trial of given (Inputs) in mode, at position (the task) with the stage and
     each trial, format and reading's index in run_task. Return one output per trial: its id, and by format each
-    reading's index in run_task and record. Add the diagnostics to failures, in reading order."""
+    reading's index in run_task and record, with text_sha256 (text_hash of the reading's text). Add the diagnostics to
+    failures, in reading order."""
     jobs = [(i, name, j) for i in range(len(given.ids)) for name in given.names
             for j in range(len(given.readings[i][name]))]
     # The picture size and grid are the trial's: measured once per trial.
@@ -849,6 +858,6 @@ def translate_trials(client, task, given, mode, failures, position):
     for job in jobs:
         failures.extend(dict(note, mode=mode) for note in results[job][1])
     return [dict(id=t, indices={name: given.indices[i][name] for name in given.names},
-                 readings={name: [results[i, name, j][0] for j in range(len(given.readings[i][name]))]
-                           for name in given.names})
+                 readings={name: [dict(results[i, name, j][0], text_sha256=text_hash(given.readings[i][name][j]))
+                                  for j in range(len(given.readings[i][name]))] for name in given.names})
             for i, t in enumerate(given.ids)]

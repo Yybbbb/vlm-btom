@@ -144,9 +144,9 @@ def behaviour_explanation(main, failures, client=None, indices=None):
     return rows, dict(reading_weights=weights), weightings
 
 
-def combinations(main, weightings, check, failures):
+def combinations(main, weightings, check, failures, paired=None):
     """Return the rows of the rule check combined with the component 3 check named check (both in weightings), their
-    reading weights and their log weights. No requests."""
-    combined = rule_check_combinations(weightings, check)
+    reading weights and their log weights; paired as reweighting.rule_check_combinations. No requests."""
+    combined = rule_check_combinations(weightings, check, paired)
     rows, weights = weighted_rows(main, combined, failures)
     return rows, dict(reading_weights=weights), combined

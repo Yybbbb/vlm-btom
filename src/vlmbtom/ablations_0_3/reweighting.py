@@ -44,20 +44,25 @@ def check_weightings(check, counts):
         for counting in COUNTINGS for epsilon in EPSILONS}
 
 
-def rule_check_combinations(weightings, check):
+def rule_check_combinations(weightings, check, paired=None):
     """Return the rule check's weightings combined with those of the component 3 check named check, both in
     weightings: per format, trial and reading the sum of the two log weights (the product of the weights), None for a
     reading without a result in either.
 
     Matching weightings only: a check with stated answers pairs by count with by count and by share with by share at
     the same epsilon (rule_check_and_<check>_<counting>_eps_<epsilon>); the whole-reading match pairs its P(Yes) with
-    each of the rule check's six (rule_check_<counting>_eps_<epsilon>_and_whole_reading_match). Six either way.
+    each of the rule check's six (rule_check_<counting>_eps_<epsilon>_and_whole_reading_match). Six either way. With
+    paired (weightings of check without counting or epsilon, as render and compare's), each of them pairs with each of
+    the rule check's six (rule_check_<counting>_eps_<epsilon>_and_<weighting>).
     """
     combined = {}
     for counting in COUNTINGS:
         for epsilon in EPSILONS:
             rule = f"rule_check_{counting}_eps_{epsilon:g}"
-            if check == "whole_reading_match":
+            if paired is not None:
+                for weighting in paired:
+                    combined[f"{rule}_and_{weighting}"] = _product(weightings[rule], weightings[weighting])
+            elif check == "whole_reading_match":
                 combined[f"{rule}_and_{check}"] = _product(weightings[rule], weightings[check])
             else:
                 combined[f"rule_check_and_{check}_{counting}_eps_{epsilon:g}"] = _product(

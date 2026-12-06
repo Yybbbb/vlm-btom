@@ -15,12 +15,18 @@ Before the comparison:
   list comes last (missing or extra).
 Paths in the grade are those of the matched scenes.
 
+The grader's form and comparison are public for render and compare (render_and_compare.py), which compares
+translations with other reference scenes: graded_form puts a scene (with a record's tags, each leaf a Leaf) in the
+grader's form, and compare matches a translation with any reference scene in that form and gives each leaf's outcome;
+grade uses both.
+
 Each graded leaf of the truth is correct, wrong or blank (the translation's leaf is tagged blank, or lies under a blank
 list or object), with the Manhattan distance where both leaves are pairs (cells or points); a truth leaf the translation
 lacks (a shorter list) is missing, and a translated leaf the truth lacks (a longer list) is extra. Leaves the request
 gives away (GIVEN) are reported as given and not graded. The grade counts the outcomes in all, by the translation's
 tag, by the parts of scene_translation.GROUPS, and over the agent path (AGENT_PATH).
 """
+import copy
 import json
 from collections import Counter
 from dataclasses import dataclass
@@ -57,29 +63,30 @@ GRADED_LAYOUTS = dict(LAYOUTS, aboody1=LAYOUTS["aboody1"]._replace(
 
 
 @dataclass(frozen=True)
-class _Leaf:
-    """A leaf of the translated scene in grading: its value and its tag."""
+class Leaf:
+    """A leaf of a translated scene in the grader's form (graded_form with tags): its value and its tag."""
 
     value: object
     tag: str
 
 
 def _wrapped(value, tags, path=""):
-    """Return a copy of the translated scene with every leaf a _Leaf carrying its tag."""
+    """Return a copy of the translated scene with every leaf a Leaf carrying its tag."""
     if _is_leaf(value):
-        return _Leaf(value, tags[path])
+        return Leaf(value, tags[path])
     if isinstance(value, dict):
         return {key: _wrapped(item, tags, _join(path, key)) for key, item in value.items()}
     return [_wrapped(item, tags, _join(path, str(index))) for index, item in enumerate(value)]
 
 
-def _plain(value):
-    if isinstance(value, _Leaf):
+def plain(value):
+    """Return a value of the grader's form with every Leaf replaced by its value."""
+    if isinstance(value, Leaf):
         return value.value
     if isinstance(value, dict):
-        return {key: _plain(item) for key, item in value.items()}
+        return {key: plain(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [_plain(item) for item in value]
+        return [plain(item) for item in value]
     return value
 
 
@@ -103,20 +110,20 @@ def _egg_field(field):
         for egg in eggs:
             if not isinstance(egg, list):
                 formed.append(egg)
-            elif isinstance(egg[0], _Leaf):
+            elif isinstance(egg[0], Leaf):
                 node, x, y = egg
                 cell = [x.value, y.value] if x.value is not None and y.value is not None else None
-                formed.append(dict(cell=_Leaf(cell, _joined_tag(x.tag, y.tag)), node=node))
+                formed.append(dict(cell=Leaf(cell, _joined_tag(x.tag, y.tag)), node=node))
             else:
                 formed.append(dict(cell=egg[1:], node=egg[0]))
     prize = field["prize_node"]
     named = [cell for egg, cell in zip(eggs, formed) if isinstance(egg, list)
-             and _plain(egg[0]) is not None and _plain(egg[0]) == _plain(prize)] if isinstance(eggs, list) else []
-    if not isinstance(prize, _Leaf):
+             and plain(egg[0]) is not None and plain(egg[0]) == plain(prize)] if isinstance(eggs, list) else []
+    if not isinstance(prize, Leaf):
         prize = named[0]["cell"]
     elif prize.value is not None:
-        cell = named[0]["cell"] if len(named) == 1 else _Leaf(None, prize.tag)
-        prize = _Leaf(cell.value, _joined_tag(prize.tag, cell.tag))
+        cell = named[0]["cell"] if len(named) == 1 else Leaf(None, prize.tag)
+        prize = Leaf(cell.value, _joined_tag(prize.tag, cell.tag))
     return dict(entrance=field["entrance"], eggs=formed, prize_node=prize)
 
 
@@ -139,7 +146,7 @@ def _sorted(layout, value):
         return {name: _sorted(field, value[name]) for name, field in layout.fields}
     if layout.kind == "list" and isinstance(value, list):
         items = [_sorted(layout.item, item) for item in value]
-        return sorted(items, key=lambda item: _key(layout.item, _plain(item))) if layout.unordered else items
+        return sorted(items, key=lambda item: _key(layout.item, plain(item))) if layout.unordered else items
     return value
 
 
@@ -236,7 +243,7 @@ def _distance(a, b):
 
 
 def _wrapped_leaves(value, path):
-    if isinstance(value, _Leaf):
+    if isinstance(value, Leaf):
         yield path, value
     elif isinstance(value, dict):
         for key, item in value.items():
@@ -249,14 +256,14 @@ def _wrapped_leaves(value, path):
 def _compare(truth, mine, path, graded):
     """Add (path, outcome, tag, distance) to graded for every leaf of truth and every extra leaf of mine."""
     if _is_leaf(truth):
-        if not isinstance(mine, _Leaf):
+        if not isinstance(mine, Leaf):
             raise ValueError(f"the translated scene has a list or object at {path} where the true scene has a value")
         if mine.tag == "blank":
             graded.append((path, "blank", mine.tag, None))
         else:
             outcome = "correct" if _same(truth, mine.value) else "wrong"
             graded.append((path, outcome, mine.tag, _distance(truth, mine.value)))
-    elif isinstance(mine, _Leaf):
+    elif isinstance(mine, Leaf):
         if mine.value is not None:
             raise ValueError(f"the translated scene has a value at {path} where the true scene has a list or object")
         graded.extend((p, "blank", mine.tag, None) for p, _ in leaves(truth, path))
@@ -295,6 +302,59 @@ def agent_path(task, graded):
                 error=_share(truth - counts["correct"] + counts["extra"], truth + counts["extra"]))
 
 
+def graded_form(task, scene, tags=None):
+    """Return the part of a scene of task that the translator writes (scene_translation.written) in the grader's form:
+    with tags (a translation record's {leaf path: tag}) every leaf a Leaf carrying its tag, else plain values; aboody1
+    eggs by position (_egg_field); every unordered list in the grader's sort order (_sorted)."""
+    value = written(task, scene)
+    if tags is not None:
+        value = _wrapped(value, tags)
+    if task == "aboody1":
+        value = dict(value, **{side: _egg_field(value[side]) for side in ("left", "right")})
+    return _sorted(GRADED_LAYOUTS[task], value)
+
+
+def _blank_at(mine, path):
+    """Make the list or object at path of mine (a graded translation) one blank leaf, in place; nothing when mine has
+    a leaf on the way."""
+    parent, key, current = None, None, mine
+    for segment in path.split("/"):
+        if isinstance(current, dict):
+            parent, key, current = current, segment, current[segment]
+        elif isinstance(current, list) and int(segment) < len(current):
+            parent, key, current = current, int(segment), current[int(segment)]
+        else:
+            return
+    if isinstance(current, (dict, list)):
+        parent[key] = Leaf(None, "blank")
+
+
+def compare(task, reference, mine, unknown=()):
+    """Compare mine (the graded_form of a translation, with its tags) with reference (the graded_form of a scene)
+    leaf by leaf: every unordered list matched by the minimum-cost assignment, then each leaf's outcome. Return
+    (path, outcome, tag, distance) for every leaf of the reference and every extra leaf of mine, with the matched
+    scenes' paths; a given leaf (GIVEN) has the outcome "given" and no distance. unknown holds paths at which the
+    reference has no value (a leaf stands there): the leaves under them are left out, and a list or object of mine
+    there counts as one leaf."""
+    layout, given = GRADED_LAYOUTS[task], GIVEN[task]
+    if unknown:
+        mine = copy.deepcopy(mine)
+        for path in unknown:
+            _blank_at(mine, path)
+    reference, mine = _aligned(layout, reference, mine, "", given)
+    found = []
+    _compare(reference, mine, "", found)
+    graded = []
+    for path, outcome, tag, distance in found:
+        if any(path == other or path.startswith(other + "/") for other in unknown):
+            continue
+        if any(matches(pattern, path) for pattern in given):
+            graded.append((path, "given", tag, None))
+        else:
+            graded.append((path, outcome, tag, distance))
+    return graded
+
+
 def grade(task, trial, record):
     """Grade what one scene_translation record of trial in task wrote against drawing.true_scene(task, trial).
 
@@ -307,22 +367,9 @@ def grade(task, trial, record):
     if record["scene"] is None:
         return dict(leaves=None, distances=None, counts=None, by_tag=None, by_group=None, agent_path=None,
                     error="no translated scene: " + "; ".join(record["faults"]))
-    layout, given = GRADED_LAYOUTS[task], GIVEN[task]
-    truth = written(task, true_scene(task, trial))
-    mine = _wrapped(written(task, record["scene"]), record["tags"])
-    if task == "aboody1":
-        truth = dict(truth, **{side: _egg_field(truth[side]) for side in ("left", "right")})
-        mine = dict(mine, **{side: _egg_field(mine[side]) for side in ("left", "right")})
-    truth, mine = _aligned(layout, truth, mine, "", given)
-    found = []
-    _compare(truth, mine, "", found)
-    graded, kept = [], []
-    for path, outcome, tag, distance in found:
-        if any(matches(pattern, path) for pattern in given):
-            graded.append((path, "given", tag, None))
-        else:
-            graded.append((path, outcome, tag, distance))
-            kept.append((path, outcome, tag, distance))
+    graded = compare(task, graded_form(task, true_scene(task, trial)),
+                     graded_form(task, record["scene"], record["tags"]))
+    kept = [entry for entry in graded if entry[1] != "given"]
     by_tag = {}
     for tag, kinds in TAG_OUTCOMES.items():
         counts = _counts((outcome for _, outcome, t, _ in kept if t == tag), kinds)

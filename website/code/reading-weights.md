@@ -16,7 +16,8 @@ The tasks default to the main model's five (`wu1`, `wu2`, `aboody1`, `aboody2`, 
 | `picture_agreement` | 3 | The readings' equal weights | 6 | One per reading with a claim ([picture agreement](picture-agreement.md)) |
 | `whole_reading_match` | 3 | The readings' equal weights | 1 | Two per reading ([whole-reading match](whole-reading-match.md)) |
 | `behaviour_explanation` | | The readings' equal weights | 1 | None |
-| `rule_check` with `picture_agreement` or `whole_reading_match` | 2 and 3 | The readings' equal weights | 6 for each pair ([combinations](#combinations)) | None beyond the two checks' |
+| `render_and_compare_one_request`, `render_and_compare_grouped` | 3 | The readings' equal weights | 18 each ([render and compare](render-and-compare.md#rows)) | None; run `run_scene_translation` first |
+| `rule_check` with `picture_agreement`, `whole_reading_match` or `render_and_compare_<mode>` | 2 and 3 | The readings' equal weights | 6 for each pair, 12 with render and compare ([combinations](#combinations)) | None beyond the two checks' |
 
 Every row is the main model's row (`all_formats_mixed`, γ = 1) recomputed from the main model's saved component 6 records, states and priors with the main model's own code, with only what the ablation replaces changed; a trial with no usable reading in any format is predicted from the prior (`prior_fallback`), as the main model is. Each row is then compared with the main model ([rows and outputs](#rows)).
 
@@ -35,6 +36,7 @@ Every row is the main model's row (`all_formats_mixed`, γ = 1) recomputed from 
 | `picture_agreement` (component 3) | From its [picture agreement](picture-agreement.md): n claims answered, v of them "no" (the pictures do not show the claim). ε^v or ε^(v/n) as for the rule check. | `picture_agreement_by_count_eps_<ε>` and `picture_agreement_by_share_eps_<ε>`: six |
 | `whole_reading_match` (the A/B check, component 3) | w = P(Yes) from its [whole-reading match](whole-reading-match.md): "Yes" normalized over the two letters in each option order, averaged over the two orders; graded, no ε | `whole_reading_match` |
 | `behaviour_explanation` | w ∝ P(a ∣ z) = Σₘ P(m) P(a ∣ m, z), the reading's marginal likelihood at γ = 1 in the main model's records; graded, no ε | `behaviour_explanation` |
+| `render_and_compare_<mode>` (component 3) | From how closely the reading's [translated scene](scene-translation.md) matches the trial: its drawings against the pictures, or the scene against the consensus of the other formats' readings or the true scene; exp(−(e − e_min) / (τ · s)), rank or best only ([render and compare](render-and-compare.md)) | `render_and_compare_<mode>_<design>`: eighteen per mode |
 
 | Rule | Detail |
 | --- | --- |
@@ -46,21 +48,22 @@ Every row is the main model's row (`all_formats_mixed`, γ = 1) recomputed from 
 
 ## Combinations {#combinations}
 
-When `rule_check` and a component 3 check (`picture_agreement` or `whole_reading_match`) are run in the same invocation, each reading also gets the product of its two weights. No request is added: both weights are those already computed.
+When `rule_check` and a component 3 check (`picture_agreement`, `whole_reading_match` or `render_and_compare_<mode>`) are run in the same invocation, each reading also gets the product of its two weights. No request is added: both weights are those already computed.
 
 | Rule | Detail |
 | --- | --- |
 | Weight | w = w_rule · w_check (log w = log w_rule + log w_check), renormalized over the format's readings as [above](#weights) |
-| Pairing | Matching weightings only: by count with by count, by share with by share, the same ε; six. The whole-reading match has no counting and no ε: each of the rule check's six with P(Yes), six. |
+| Pairing | Matching weightings only: by count with by count, by share with by share, the same ε; six. The whole-reading match has no counting and no ε: each of the rule check's six with P(Yes), six. Render and compare: each of the rule check's six with its `pictures` and its `scenes` row, twelve per mode. |
 | No result | A reading without a result in either check gets no weight in the combination. |
-| Not combined | Behaviour weighting; the two component 3 checks with each other. |
+| Not combined | Behaviour weighting; the component 3 checks with each other; render and compare's other rows. |
 
 | Weighting (row name) | Its two weights |
 | --- | --- |
 | `rule_check_and_picture_agreement_by_count_eps_<ε>`, `rule_check_and_picture_agreement_by_share_eps_<ε>` | `rule_check_by_count_eps_<ε>` and `picture_agreement_by_count_eps_<ε>`; by share likewise |
 | `rule_check_by_count_eps_<ε>_and_whole_reading_match`, `rule_check_by_share_eps_<ε>_and_whole_reading_match` | That rule-check weighting and `whole_reading_match` |
+| `rule_check_<counting>_eps_<ε>_and_render_and_compare_<mode>_pictures`, `..._scenes` | That rule-check weighting and `render_and_compare_<mode>_pictures` (or `_scenes`) |
 
-With every reading-weight ablation run together there are 26 reading-weight rows: 14 single (rule check 6, picture agreement 6, whole-reading match 1, behaviour weighting 1) and 12 combinations.
+With every reading-weight ablation run together, both translation modes included, there are 86 reading-weight rows: 50 single (rule check 6, picture agreement 6, whole-reading match 1, behaviour weighting 1, render and compare 18 per mode) and 36 combinations (6 each with picture agreement and the whole-reading match, 12 per render-and-compare mode).
 
 ## Rows and outputs {#rows}
 
@@ -77,16 +80,17 @@ Every row is scored as the main model is ([scoring](scoring.md)): per question a
 | `<row>/ratings.json` | The row: the trial IDs and one answer dict (or null) per trial. |
 | `rule_check/checks.json`, `picture_agreement/checks.json`, `whole_reading_match/checks.json` | The check's records, described on its page. |
 | `rule_check/environments.json` | Each trial's environment (null without one). |
-| `<ablation>/reading_weights.json` | Reading-weight ablations, and the combinations under `rule_check_and_picture_agreement/` and `rule_check_and_whole_reading_match/`: per weighting, each reading's renormalized weight by format and trial (null: left out, with no result or no posterior; 0.0: too small to represent). |
+| `render_and_compare_<mode>/checks.json`, `errors.json`, `counts.json` | Each reading's drawings, measures and leaf outcomes; each row's errors; each row's counts of the readings it weighs and of those it cannot, by reason ([render and compare](render-and-compare.md#outputs)). |
+| `<ablation>/reading_weights.json` | Reading-weight ablations, and the combinations under `rule_check_and_picture_agreement/`, `rule_check_and_whole_reading_match/` and `rule_check_and_render_and_compare_<mode>/`: per weighting, each reading's renormalized weight by format and trial (null: left out, with no result or no posterior; 0.0: too small to represent). |
 | `value_score/value.json` | Per trial and format: P(a ∣ R), entry count C(R), and for each λ the value V(R), the renormalized exp(V(R)) and the best format. |
 | `rating_agreement/choices.json` | Each trial's chosen format (null where none was chosen). |
 | `summary.md`, `summary.json` | Every row's scores, then every row's paired difference from the main model. |
 | `metrics.json`, `references.json`, `split_half.json` | As for the main model ([scoring](scoring.md)). |
-| `diagnostics.json` | Failures: `no_environment` (rule check), `no_rules`, `invalid_rule_check`, `invalid_picture_agreement`, `invalid_whole_reading_match`, `no_rating_agreement_choice`, `rating_agreement_choice_not_inferred`, `prior_fallback`, `zero_distribution_mass`. |
+| `diagnostics.json` | Failures: `no_environment` (rule check), `no_rules`, `invalid_rule_check`, `invalid_picture_agreement`, `invalid_whole_reading_match`, `undrawable_translated_scene`, `no_rating_agreement_choice`, `rating_agreement_choice_not_inferred`, `prior_fallback`, `zero_distribution_mass`. |
 
 `outputs/models/<model>[-thinking]/ablations_0_3.md` lists every task's paired differences with both rows' r and MAE.
 
-`--pilot N` (only for `rule_check`, `picture_agreement` and `whole_reading_match`) asks the first N trials of each task, writes the checks' outputs and `diagnostics.json` to `<task>/ablations_0_3/pilot/<ablation>/`, prints how many readings each check answered and scores nothing; a full run given the pilot's `--run` reuses its stored replies.
+`--pilot N` (only for `rule_check`, `picture_agreement`, `whole_reading_match` and `render_and_compare_<mode>`) asks the first N trials of each task, writes the checks' outputs and `diagnostics.json` to `<task>/ablations_0_3/pilot/<ablation>/`, prints how many readings each check answered and scores nothing; a full run given the pilot's `--run` reuses its stored replies. A render-and-compare pilot sends no request and compares the scene translation pilot's translations.
 
 ## Requests {#requests}
 
