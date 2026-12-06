@@ -19,20 +19,6 @@ def match_question(prefix, shown, text):
     return join(prefix, shown.parts, shown.caption + "\n\n" + text + "\n\n" + QUESTION)
 
 
-def yes_probability(client, question, position):
-    """Ask question with the options Yes and No in OPTION_ROTATIONS cyclic orders at position (score_options adds
-    option_order: 0 lists Yes first, 1 No first). Return (P(Yes), None), the letter probabilities normalized within
-    each order and averaged, or (None, issue) after a transport failure or with a letter missing from the top
-    log-probabilities in either order."""
-    try:
-        scores = client.score_options(question, list(OPTIONS), position=position, rotations=OPTION_ROTATIONS)
-    except TransportFailure as error:
-        return None, dict(reason=f"transport failure: {error}")
-    if not scores.covered:
-        return None, dict(reason=UNCOVERED, mass=scores.mass, missing_options=scores.missing_options)
-    return scores.probs[OPTIONS.index("Yes")], None
-
-
 def check_trials(client, ids, headers, stimuli, environments, readings, indices, failures, position):
     """Ask the whole-reading match of every reading of every trial with an environment, as the stage
     "whole_reading_match" at position (the task) with each trial and reading.
@@ -49,9 +35,16 @@ def check_trials(client, ids, headers, stimuli, environments, readings, indices,
 
     def ask(job):
         i, name, j = job
-        return yes_probability(client, match_question(headers[i], stimuli[i], readings[i][name][j]),
-                               dict(position, stage="whole_reading_match", trial=ids[i], format=name,
-                                    reading=indices[i][name][j]))
+        try:
+            scores = client.score_options(match_question(headers[i], stimuli[i], readings[i][name][j]), list(OPTIONS),
+                                          position=dict(position, stage="whole_reading_match", trial=ids[i],
+                                                        format=name, reading=indices[i][name][j]),
+                                          rotations=OPTION_ROTATIONS)
+        except TransportFailure as error:
+            return None, dict(reason=f"transport failure: {error}")
+        if not scores.covered:
+            return None, dict(reason=UNCOVERED, mass=scores.mass, missing_options=scores.missing_options)
+        return scores.probs[OPTIONS.index("Yes")], None
 
     replies = dict(zip(jobs, ordered_map(client, ask, jobs), strict=True))
     results = []

@@ -38,22 +38,22 @@ When `rule_check` and a component 3 check are both on (`picture_agreement`, `who
 | `rule_check_and_<check>_by_share_eps_<ε>` | `rule_check_by_share_eps_<ε>` and `<check>_by_share_eps_<ε>` |
 | `rule_check_by_count_eps_<ε>_and_whole_reading_match`, `rule_check_by_share_eps_<ε>_and_whole_reading_match` | That rule-check weighting and `whole_reading_match` |
 
-| Ablations on | Weightings | Rows (17 each) |
+| Ablations on | Weightings | Rows (6 per weighting, 18 with `value_score`; with `fitted_gamma`, each also as `_fitted_gamma`) |
 | --- | --- | --- |
-| Every reading-weight ablation, `wu1`, `wu2`, `baker1` | 38 single (rule check 6, picture agreement 6, whole-reading match 1, four predictive checks 24, behaviour weighting 1) and 36 combinations (6 each with picture agreement, the whole-reading match and the four predictive checks): 74 | 1,258 (2,516 with `fitted_gamma`) |
-| Every reading-weight ablation the egg hunt and pirates accept | 14 single and 12 combinations: 26 | 442 (884 with `fitted_gamma`) |
+| Every reading-weight ablation, `wu1`, `wu2`, `baker1` | 38 single (rule check 6, picture agreement 6, whole-reading match 1, four predictive checks 24, behaviour weighting 1) and 36 combinations (6 each with picture agreement, the whole-reading match and the four predictive checks): 74 | 444, with `_fitted_gamma` 888 (2,664 with `value_score`) |
+| Every reading-weight ablation the egg hunt and pirates accept | 14 single and 12 combinations: 26 | 156, with `_fitted_gamma` 312 (936 with `value_score`) |
 
 ## Rows {#rows}
 
-| Row (`…/bayesian_per_trial_key_steps`) | Interpretation |
+| Row (`…/bayesian`) | Interpretation |
 | --- | --- |
-| `<weighting>/<row>` | Every row of the model (`<format>`, `value_weighted_lambda_<λ>`, `best_by_value_lambda_<λ>`) with that weighting's reading weights, e.g. `picture_agreement_by_share_eps_0.1/value_weighted_lambda_0`: 17 rows for each weighting (74 weightings with every ablation on; at most 26 in the egg hunt and pirates, which refuse the predictive checks; [combinations](#combinations)). |
+| `<weighting>/<row>` | Every row of the model (`all_formats_mixed`, `<format>`, and with `value_score` the value rows) with that weighting's reading weights, e.g. `picture_agreement_by_share_eps_0.1/all_formats_mixed`: 6 rows for each weighting (18 with `value_score`) (74 weightings with every ablation on; at most 26 in the egg hunt and pirates, which refuse the predictive checks; [combinations](#combinations)). |
 
 | File (`mental_states/`) | Contents |
 | --- | --- |
 | `reading_weights.json` | Per weighting: each reading's renormalized weight by format and trial (null: left out, with no result or no posterior; 0.0: too small to represent), and each trial's value choices as in `value.json`. |
-| `coverage.json` | Each weighting's unavailable formats by trial, under `<weighting>/bayesian_per_trial_key_steps`. |
-| `summary.md` | Trials without prediction for every row. With `fitted_gamma` each of these rows also gets `_fitted_sharpness`. |
+| `coverage.json` | Each weighting's unavailable formats by trial, under `<weighting>/bayesian`. |
+| `summary.md` | Trials without prediction for every row; with `fitted_gamma`, each row also has its `_fitted_gamma` version. |
 
 ## Requests {#requests}
 

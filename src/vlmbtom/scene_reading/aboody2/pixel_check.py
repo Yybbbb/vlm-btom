@@ -16,6 +16,7 @@ DIRECT_ROUTE_TRIAL_IDS = ("trial_36_20_0X", "trial_12_20_0X")
 MIN_OBJECT_FILL = 0.07
 DASH_COLOR = (255, 217, 102)
 DASH_COLOR_TOLERANCE = 20
+ROUTE_DECIMALS = 6
 
 
 @cache
@@ -84,7 +85,9 @@ def measure_geometry(image, axes):
     offset = points - ship
     along = offset @ axis
     across = abs(offset @ np.array([-axis[1], axis[0]]))
-    return scene, np.unique(np.column_stack((along, across)), axis=0)
+    # Rounded to ROUTE_DECIMALS pixels: projections onto routes of different directions differ by floating-point
+    # rounding (about 1e-14), which would make equal dash patterns compare unequal.
+    return scene, np.unique(np.round(np.column_stack((along, across)), ROUTE_DECIMALS) + 0.0, axis=0)
 
 
 def measure(image, axes):

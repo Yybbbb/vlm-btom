@@ -28,8 +28,9 @@ from ..config import ROOT, Settings, load_settings
 LETTER_ONLY = "Reply with only the letter of your answer and nothing else."
 
 
-# Allow three retries with one, two and four seconds of backoff.
-RATE_LIMIT_RETRIES = 3
+# Retry a rate-limited request six times with 1, 2, 4, 8, 16 and 32 seconds of backoff (63 s in all): Bailian's
+# per-account limits usually recover within a minute.
+RATE_LIMIT_RETRIES = 6
 # A request that timed out, was aborted by the service, met a server error or lost its connection is sent again
 # unchanged, this many attempts in all. A server error or dropped connection first waits 1 s after the first failed
 # attempt, 2 s after the second.
@@ -45,13 +46,30 @@ DROPPED_CONNECTION_ERRORS = (ssl.SSLError, ConnectionResetError, BrokenPipeError
 # Convert the configured image token minimum into a pixel bound.
 PIXELS_PER_TOKEN = 32**2
 TOP_LOGPROBS = 5
-# The owner's sampling settings (2026-12-01), sent with every request under these field names; no call changes them.
+# The owner's sampling settings, sent with every request under these field names; no call changes them. They follow
+# the global switch VLM_THINKING, not each request's own thinking: with the switch off every request uses
+# SAMPLING_PARAMETERS (Qwen's non-thinking recommendation, 2026-12-01), with it on every request uses
+# THINKING_SAMPLING_PARAMETERS (Qwen3.8's thinking recommendation, 2026-12-03). So a request that always thinks in a
+# switch-off run (an ablation) keeps the switch-off settings.
 SAMPLING_PARAMETERS = dict(temperature=0.7, top_p=0.8, top_k=20, min_p=0, presence_penalty=1.5, repetition_penalty=1.0)
+THINKING_SAMPLING_PARAMETERS = dict(temperature=1.0, top_p=0.95, top_k=20, min_p=0, presence_penalty=0.0,
+                                    repetition_penalty=1.0)
 # Each request's seed comes from its run name and position and lies from 0 to 2**31 - 1, the service's published seed
 # range [0, 2^31−1]: https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions and
 # https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions
 SEED_RANGE = 2**31
-DEFAULT_THINKING = False
+
+
+def sampling_parameters(thinking_switch):
+    """Return the sampling parameters of a run with the global thinking switch on (True) or off."""
+    return THINKING_SAMPLING_PARAMETERS if thinking_switch else SAMPLING_PARAMETERS
+
+# Thinking follows the global switch VLM_THINKING (Settings.thinking) on every request that does not set
+# enable_thinking itself. With thinking on, a request's thinking_budget (or DEFAULT_THINKING_BUDGET) is sent; with
+# thinking off no budget is sent, so the body is the same as a request that never named one.
+# The budget of every main-model request with the switch on (components 0, 1, 4, 5, the state scores and 6); loose
+# for the thinking pilot (2026-12-03), to be set from the measured use.
+DEFAULT_THINKING_BUDGET = 16000
 JSON_OUTPUT_TOKENS = 1024
 MIN_OPTIONS = 2
 MAX_OPTIONS = 20
@@ -406,6 +424,10 @@ class VLMClient:
         request_seed(run, position). A stored reply is returned only for the same model, run, position and body,
         which happens only when a run is resumed; any other ask is sent and its reply stored.
 
+        Every request carries the run's sampling parameters (sampling_parameters(); SAMPLING_PARAMETERS or, with the
+        global switch on, THINKING_SAMPLING_PARAMETERS). enable_thinking defaults to the global switch
+        (Settings.thinking); thinking_budget is sent only when thinking is on (default DEFAULT_THINKING_BUDGET).
+
         Raises PositionError without a run, for a position that is not a JSON dict naming its stage or that this
         client asked before, or for params that set the seed; ValueError for params that set a sampling parameter;
         ConnectionError for an unreachable server, TransportFailure when every attempt timed out, was aborted by the
@@ -420,7 +442,8 @@ class VLMClient:
             asked = json.dumps(position, sort_keys=True, ensure_ascii=False)
         except TypeError as error:
             raise PositionError(f"a position holds JSON values, received {position!r}") from error
-        fixed = sorted(SAMPLING_PARAMETERS.keys() & params.keys())
+        sampling = sampling_parameters(self.settings.thinking)
+        fixed = sorted(sampling.keys() & params.keys())
         if fixed:
             raise ValueError(f"sampling parameters are the same for every request: {', '.join(fixed)}")
         if "seed" in params:
@@ -436,8 +459,13 @@ class VLMClient:
                 content = [dict(part, **size)
                            if part.get("type") == "image_url" else part for part in content]
             sized.append(dict(message, content=content))
-        body = dict(model=self.model_id, messages=sized, **SAMPLING_PARAMETERS, seed=request_seed(self.run, position),
-                    enable_thinking=DEFAULT_THINKING)
+        params = dict(params)
+        thinking = params.pop("enable_thinking", self.settings.thinking)
+        budget = params.pop("thinking_budget", DEFAULT_THINKING_BUDGET)
+        body = dict(model=self.model_id, messages=sized, **sampling, seed=request_seed(self.run, position),
+                    enable_thinking=thinking)
+        if thinking:
+            body["thinking_budget"] = budget
         body.update(params)
         key = request_key(self.model_id, self.run, position, body)
         with self._lock:
@@ -523,6 +551,9 @@ class VLMClient:
         Raises ValueError for option counts outside 2–20, OptionScoringError for absent
         alternatives or zero option mass, and the transport, cache and image errors documented
         in chat and image_part.
+
+        Thinking is always off here, whatever the global switch: the letters are read from the first output
+        token, which with thinking on would be the start of the thinking, not the answer.
         """
         count = len(options)
         if not MIN_OPTIONS <= count <= MAX_OPTIONS:
@@ -548,6 +579,7 @@ class VLMClient:
                 ],
                 position=dict(position, option_order=rotation),
                 max_tokens=OPTION_OUTPUT_TOKENS,
+                enable_thinking=False,
                 logprobs=True,
                 top_logprobs=TOP_LOGPROBS,
             )

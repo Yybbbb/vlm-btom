@@ -64,13 +64,16 @@ def missing_counts(ratings):
     return {key: sum(any(value is None for value in row.values()) for row in rows) for key, rows in ratings.items()}
 
 
-def run(task, run_name, send_baseline_requests=False, trial_ids=None, validity_only=False, ablations=()):
+def run(task, run_name, send_baseline_requests=False, trial_ids=None, validity_only=False, ablations=(),
+        skip_baseline=False):
     """Rate the trial pictures of task directly (the VLM-alone baseline), then propose each trial's formats
     (component 0) and read the trial into each (component 1), on every trial of the task or on trial_ids, as the
     run named run_name.
 
-    The baseline is rated only with send_baseline_requests, which is required unless validity_only; it is never
-    answered from stored replies (inference can take it from a saved ratings file, infer_mental_states --ratings-file).
+    The baseline is rated only with send_baseline_requests, which is required unless validity_only or skip_baseline;
+    it is never answered from stored replies (inference can take it from a saved ratings file, infer_mental_states
+    --ratings-file). With skip_baseline it is not asked at all (ratings.json then has no frames/forced_choice row, and
+    infer_mental_states runs without it).
     With "rating_agreement" in ablations, also rate every valid reading and save each trial's rating-agreement
     format choice (an ablation of component 0's value score). validity_only runs only the proposals and readings
     of the named trials and reports how many trials have no valid reading, without the human data.
@@ -79,9 +82,11 @@ def run(task, run_name, send_baseline_requests=False, trial_ids=None, validity_o
     """
     if validity_only and trial_ids is None:
         raise ValueError("Validity checks require explicit trial IDs")
-    if not send_baseline_requests and not validity_only:
-        raise ValueError("Rating the VLM-alone baseline sends requests: give send_baseline_requests, or validity_only "
-                         "and the baseline from a saved ratings file")
+    if skip_baseline and send_baseline_requests:
+        raise ValueError("skip_baseline and send_baseline_requests exclude each other")
+    if not send_baseline_requests and not validity_only and not skip_baseline:
+        raise ValueError("Rating the VLM-alone baseline sends requests: give send_baseline_requests, skip_baseline, "
+                         "or validity_only and the baseline from a saved ratings file")
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
         raise ValueError(f"Unknown ablations {sorted(unknown)}")
@@ -137,7 +142,7 @@ def run(task, run_name, send_baseline_requests=False, trial_ids=None, validity_o
     save(rep / "format_choice.json", dict(readings_per_form=formats.READINGS_PER_FORM, trials=records))
 
     ratings = {}
-    if not validity_only:
+    if not validity_only and not skip_baseline:
         frames = [{"frames": (shown.caption, shown.parts if shown.caption else None)} for shown in stimuli]
         ratings = measure_inputs(client, forced_choice.rate, "forced_choice", prefix, baseline_questions, data,
                                  frames, {"frames"}, failures, position=dict(task=task, stage="baseline_rating"))
@@ -206,7 +211,9 @@ def main():
     parser.add_argument("task", choices=TASKS)
     add_run_option(parser)
     parser.add_argument("--send-baseline-requests", action="store_true",
-                        help="Rate the VLM-alone baseline (required unless --validity-only)")
+                        help="Rate the VLM-alone baseline (required unless --validity-only or --skip-baseline)")
+    parser.add_argument("--skip-baseline", action="store_true",
+                        help="Do not ask the VLM-alone baseline (the model's inference does not need it)")
     parser.add_argument("--trials", nargs="+", help="Only these trial IDs")
     parser.add_argument("--validity-only", action="store_true", help="Run only the named trials' format proposals and readings and report them")
     parser.add_argument("--ablations", nargs="+", choices=ABLATIONS, default=(),
@@ -214,10 +221,13 @@ def main():
     args = parser.parse_args()
     if args.validity_only and not args.trials:
         parser.error("--validity-only requires --trials")
-    if not args.send_baseline_requests and not args.validity_only:
-        parser.error("give --send-baseline-requests, or --validity-only and the baseline from a saved ratings file "
-                     "(infer_mental_states --ratings-file)")
-    run(args.task, args.run, args.send_baseline_requests, args.trials, args.validity_only, args.ablations)
+    if args.skip_baseline and args.send_baseline_requests:
+        parser.error("--skip-baseline and --send-baseline-requests exclude each other")
+    if not args.send_baseline_requests and not args.validity_only and not args.skip_baseline:
+        parser.error("give --send-baseline-requests, --skip-baseline, or --validity-only and the baseline from a saved "
+                     "ratings file (infer_mental_states --ratings-file)")
+    run(args.task, args.run, args.send_baseline_requests, args.trials, args.validity_only, args.ablations,
+        args.skip_baseline)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 
 ## 请求
 
-`VLMClient.chat` 将 `VLMClient.model_id` 给出的模型名和消息发送至 `/chat/completions`。每个请求都在请求体顶层带上下列采样设置；调用时设置其中任一项会在发送前报错。每个请求在某次运行的某个位置上发出，种子为 `request_seed(run, position)`（见[运行、位置与回复缓存](#runs-positions-and-the-reply-cache)）；调用时自行传入种子会被拒绝。`enable_thinking` 默认为 `False`；需要推理时将其设为 `True`，并在请求体顶层传入 `thinking_budget`。
+`VLMClient.chat` 将 `VLMClient.model_id` 给出的模型名和消息发送至 `/chat/completions`。每个请求都在请求体顶层带上下列采样设置；调用时设置其中任一项会在发送前报错。每个请求在某次运行的某个位置上发出，种子为 `request_seed(run, position)`（见[运行、位置与回复缓存](#runs-positions-and-the-reply-cache)）；调用时自行传入种子会被拒绝，重复采样各在自己的位置上发出。`enable_thinking` 默认取全局开关 `VLM_THINKING`（未设为 1 时关闭）。开思考时在请求体顶层发送该调用的 `thinking_budget`（默认 `DEFAULT_THINKING_BUDGET`，16,000），关闭时不发送。`score_options` 始终发送 `enable_thinking=False`，因为它从第一个输出 token 读字母概率。开思考的消融自行设置 `enable_thinking=True`。
 
 | 字段（`SAMPLING_PARAMETERS`） | 取值 |
 | --- | --- |

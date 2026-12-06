@@ -36,6 +36,7 @@ Set the connection variables below in the project-root `.env` or shell. Shell va
 | `VLM_TIMEOUT_S` | `900` | Seconds per HTTP attempt |
 | `VLM_CONCURRENCY` | `8` | Concurrent requests per client (at least 1) |
 | `VLM_IMAGE_MIN_TOKENS` | `1024` | Image minimum in tokens (64–16,384) |
+| `VLM_THINKING` | `0` | Global thinking switch, `0` or `1`. Sets `enable_thinking` on every request that does not set it itself (option-probability questions always have it off; ablations that think say so themselves). Runs with `1` write to `outputs/models/<model>-thinking/`. |
 | `WU_REPO` | `data/external/counterfactual_agents` | Wu dataset checkout |
 | `FORMAT_CHOICE_PROMPT_TOKEN_LIMIT` | Unset | Cumulative prompt-token cap for new format-choice client requests |
 | `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | Unset | Independent cumulative completion-token cap |

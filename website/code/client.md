@@ -4,7 +4,7 @@ Set `VLM_BASE_URL` to the API base URL of your hosted endpoint or GPU server and
 
 ## Requests
 
-`VLMClient.chat` posts the model from `VLMClient.model_id` and the messages to `/chat/completions`. Every request carries the sampling settings below, at the top level of the body; a call that sets one of them raises an error before anything is sent. Each request is asked at a position of a run and carries the seed `request_seed(run, position)` ([runs and the reply cache](#runs-positions-and-the-reply-cache)); a call that passes a seed is refused. `enable_thinking` defaults to `False`; thinking calls set it to `True` and supply a top-level `thinking_budget`.
+`VLMClient.chat` posts the model from `VLMClient.model_id` and the messages to `/chat/completions`. Every request carries the sampling settings below, at the top level of the body; a call that sets one of them raises an error before anything is sent. Each request is asked at a position of a run and carries the seed `request_seed(run, position)` ([runs and the reply cache](#runs-positions-and-the-reply-cache)); a call that passes a seed is refused, and repeated samples are asked at positions of their own. `enable_thinking` defaults to the global switch `VLM_THINKING` (off unless set to 1). With thinking on, the call's `thinking_budget` (default `DEFAULT_THINKING_BUDGET`, 16,000) is sent at the top level; with it off no budget is sent. `score_options` always sends `enable_thinking=False`: it reads the letters from the first output token. Ablations that think set `enable_thinking=True` themselves.
 
 | Field (`SAMPLING_PARAMETERS`) | Value |
 | --- | --- |

@@ -1,15 +1,13 @@
-"""Component 6 as proposed: the agent's key steps in a reading, each scored from option log-probabilities.
+"""The agent's key steps in a reading, now used only to write the rule check's trial environment.
 
-P(a | m, z) is the product over the key steps of the probability that an agent in state m makes the
-move it made, among the moves available at that step, given the reading before that step.
+The main model's likelihood no longer uses key steps (likelihood.py asks about the whole behaviour). The rule check
+(an ablation of component 2) writes a trial's rules from its environment: the reading text before the agent acts
+(situation.environment), from the first reading whose key-step reply is valid, leaving out the objects and entries
+that reply names as showing the agent's action. trial_environments asks for those replies only when the rule check
+is on, with the same requests as before.
 """
-import math
-
-import numpy as np
-
-from ..inference import mixture, normalize, posterior
-from ..representation.format_choice.situation import before_picture, environment
-from ..vlm.client import OPTION_ROTATIONS, TransportFailure, join, ordered_map
+from ..representation.format_choice.situation import environment
+from ..vlm.client import join, ordered_map
 from .bayesian import thinking_json
 
 MAX_KEY_STEPS = 3
@@ -32,8 +30,6 @@ show the moves of {agent}, give no steps.
 shows a move of {agent} or what it changed, for example a drawn path, an arrow, a route, a choice made or a final
 state. An entry recorded per picture counts only if its value at the first picture shows this.
 Return JSON {{"steps":[{{"picture":1,"move":"...","alternatives":["..."]}}],"reveals_action":["..."]}}."""
-STEP_QUESTION = "\n\nAssume this is true: {state}\n{question}"
-NEXT_MOVE = "Which of these is the next move of {agent}?"
 
 
 def check_reply(reply, candidate, moves, pictures):
@@ -84,125 +80,33 @@ def request_steps(client, prefix, text, candidate, agent, moves, pictures, posit
                          position=dict(position, stage="key_steps"))
 
 
-def step_question(prefix, situation, state, question):
-    """Return the question about one key step: the instruction text prefix, the situation before the step,
-    "Assume this is true: <state>" and question (score_options adds the options)."""
-    return join(prefix, situation + STEP_QUESTION.format(state=state, question=question))
+def trial_environments(client, ids, headers, names, order, readings, indices, records, formats, agent, moves, noun,
+                       pictures, failures, position):
+    """Return each trial's environment for the rule check, or None with a no_environment failure.
 
-
-def situation(record, candidate, stimulus, agent, picture, pictures, revealing):
-    """Render the reading before the step in picture. A single picture has only the situation before the move."""
-    if pictures == 1:
-        return environment(record, candidate, stimulus, agent, revealing, pictures)
-    return before_picture(record, candidate, stimulus, picture, pictures, revealing)
-
-
-def score_reading(client, prefix, reading, states, agent, stimulus, pictures, failures, position):
-    """Score each state against each key step of one reading. Return the reading's likelihood record.
-
-    State s against key step k is the stage "key_step_likelihood" at position (task, trial, format and reading)
-    with state s and key_step k.
-
-    reading holds weight, record, candidate, and either steps and revealing or the error of its
-    key-step reply. The likelihood of a state is the product of the probabilities of the moves made.
-    An alternative whose letter is outside the top log probabilities takes the fifth-best returned
-    probability, its upper bound, and is recorded as bounded. A reading with an invalid reply or
-    without steps, with any answer missing (the move made outside the top log probabilities, or a
-    transport failure), or whose likelihood is zero under every state, has no posterior and the
-    reason is recorded.
+    For every trial, ask for the key steps of its readings (formats in order, among names) and describe the
+    environment from the first reading with a valid reply. readings, records and formats hold, per trial, the
+    reading texts, records and format by format name; indices holds each reading's index in run_task, with which its
+    key steps are asked at position (which names the task), the trial and the format.
     """
-    record = dict(weight=reading["weight"], error=reading["error"], steps=None, revealing=reading["revealing"],
-                  likelihood=None, posterior=None, marginal_likelihood=None)
-    if reading["error"]:
-        failures.append(dict(kind="invalid_key_steps", reason=reading["error"]))
-        return record
-    steps = [dict(step, situation=situation(reading["record"], reading["candidate"], stimulus, agent,
-                                            step["picture"], pictures, reading["revealing"]))
-             for step in reading["steps"]]
-    record["steps"] = steps
-    if not steps:
-        failures.append(dict(kind="no_key_steps", reason="the reading shows no move of the agent"))
-        return record
+    jobs = [(name, i, j) for name in names for i in range(len(ids)) for j in range(len(readings[i][name]))]
 
-    def score(job):
-        s, k = job
-        step = steps[k]
-        question = step_question(prefix, step["situation"], states[s]["state"], NEXT_MOVE.format(agent=agent))
-        try:
-            return client.score_options(question, step["options"],
-                                        position=dict(position, stage="key_step_likelihood", state=s, key_step=k),
-                                        rotations=OPTION_ROTATIONS, bound_missing=True), None
-        except TransportFailure as error:
-            return None, str(error)
+    def ask(job):
+        name, i, j = job
+        return request_steps(client, headers[i], readings[i][name][j], formats[i][name], agent, moves, pictures[i],
+                             dict(position, trial=ids[i], format=name, reading=indices[i][name][j]))
 
-    jobs = [(s, k) for s in range(len(states)) for k in range(len(steps))]
-    results = iter(ordered_map(client, score, jobs))
-    for step in steps:
-        step["probabilities"], step["bounded"] = [], []
-    missing = 0
-    for _ in states:
-        for step in steps:
-            scores, error = next(results)
-            answered = False
-            bounded = sorted({name for names in scores.missing_options for name in names}) if scores else []
-            if error:
-                failures.append(dict(kind="transport_failure", picture=step["picture"], reason=error))
-            elif step["move"] in bounded:
-                failures.append(dict(kind="uncovered_move", picture=step["picture"], mass=scores.mass,
-                                     missing_options=scores.missing_options,
-                                     reason="the move made is missing from the top log probabilities; answer missing"))
-            else:
-                answered = True
-                if bounded:
-                    failures.append(dict(kind="bounded_alternatives", picture=step["picture"], alternatives=bounded,
-                                         reason="alternatives missing from the top log probabilities take the fifth-best probability"))
-            step["probabilities"].append(scores.probs[step["options"].index(step["move"])] if answered else None)
-            step["bounded"].append(bounded if answered else None)
-            missing += not answered
-    if missing:
-        failures.append(dict(kind="missing_step_answers", count=missing, reason="the reading has no likelihood"))
-        return record
-    likelihood = [math.prod(step["probabilities"][s] for step in steps) for s in range(len(states))]
-    record["likelihood"] = likelihood
-    if max(likelihood) == 0:
-        failures.append(dict(kind="zero_likelihood", reason="every state gives the moves made probability zero"))
-        return record
-    priors = [state["prior"] for state in states]
-    record.update(posterior=posterior(priors, likelihood).tolist(),
-                  marginal_likelihood=float(np.dot(priors, likelihood)))
-    return record
-
-
-def rate(client, prefix, readings, states, agent, stimulus, pictures, failures, position):
-    """Score the readings of one format and mix their posteriors with their weights.
-
-    states is one joint group of state records; each reading carries reading_index, its index in run_task, and is
-    scored at position (task, trial and format) with that reading, which also names it in failures. Return the model
-    list used by Bayes: one group with its reading records, mixed posterior and P(a | R), the weighted mean marginal
-    likelihood.
-    """
-    def score(reading):
-        issues = []
-        return score_reading(client, prefix, reading, states, agent, stimulus, pictures, issues,
-                             dict(position, reading=reading["reading_index"])), issues
-
-    records = []
-    for reading, (record, issues) in zip(readings, ordered_map(client, score, readings), strict=True):
-        records.append(record)
-        failures.extend(dict(issue, reading_index=reading["reading_index"]) for issue in issues)
-    return mixed(records)
-
-
-def mixed(records):
-    """Return the model list used by Bayes for one format from its reading records.
-
-    The readings with a posterior and a positive weight are mixed by their renormalized weights; P(a | R) is
-    their weighted mean marginal likelihood. Without such a reading the format has no posterior.
-    """
-    model = dict(readings=records, posterior=None, marginal_likelihood=None)
-    usable = [r for r in records if r["posterior"] is not None and r["weight"] > 0]
-    if usable:
-        weights = normalize([r["weight"] for r in usable])
-        model.update(posterior=mixture([r["posterior"] for r in usable], weights).tolist(),
-                     marginal_likelihood=float(weights @ [r["marginal_likelihood"] for r in usable]))
-    return [model]
+    replies = dict(zip(jobs, ordered_map(client, ask, jobs), strict=True))
+    result = []
+    for i, t in enumerate(ids):
+        source = next(((name, j) for name in order if name in names for j in range(len(readings[i][name]))
+                       if replies[name, i, j][1] is None), None)
+        if source is None:
+            failures.append(dict(kind="no_environment", trial=t, method="rule_check",
+                                 reason="no reading with valid key steps"))
+            result.append(None)
+            continue
+        name, j = source
+        (_, revealing), _ = replies[name, i, j]
+        result.append(environment(records[i][name][j], formats[i][name], noun, agent, revealing, pictures[i]))
+    return result

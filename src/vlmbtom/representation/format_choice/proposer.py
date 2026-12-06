@@ -7,7 +7,6 @@ from ...vlm.client import TransportFailure, join
 ENTRY_LIMIT = 12
 FULL_DESCRIPTION_ENTRY_LIMIT = 30
 PROPOSAL_ATTEMPTS = 3
-PROPOSAL_THINKING_BUDGET = 8000
 PROPOSAL_OUTPUT_TOKENS = 12000
 FORMS = ("positions", "grid", "scene_graph", "predicates")
 CANDIDATES = (*FORMS, "everything")
@@ -301,8 +300,8 @@ def propose(client, form, prefix, questions, shown, banned, position):
         raw = None
         candidate = None
         try:
+            # Thinking follows the global switch VLM_THINKING; the budget applies only with thinking on.
             raw = client.text(prompt, position=dict(position, stage="format_proposal", format=form, attempt=attempt),
-                              enable_thinking=True, thinking_budget=PROPOSAL_THINKING_BUDGET,
                               max_tokens=PROPOSAL_OUTPUT_TOKENS)
         except TransportFailure as error:
             # A transport failure is no fault of the reply, so no correction is requested.
