@@ -1,6 +1,5 @@
 """VLM chat completions, each asked at a named position of a named run; the reply cache answers only a resumed run."""
 import base64
-import hashlib
 import http.client
 from io import BytesIO
 import json
@@ -54,10 +53,10 @@ TOP_LOGPROBS = 5
 SAMPLING_PARAMETERS = dict(temperature=0.7, top_p=0.8, top_k=20, min_p=0, presence_penalty=1.5, repetition_penalty=1.0)
 THINKING_SAMPLING_PARAMETERS = dict(temperature=1.0, top_p=0.95, top_k=20, min_p=0, presence_penalty=0.0,
                                     repetition_penalty=1.0)
-# Each request's seed comes from its run name and position and lies from 0 to 2**31 - 1, the service's published seed
-# range [0, 2^31−1]: https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions and
-# https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions
-SEED_RANGE = 2**31
+# The seed of every request that does not pass its own, as on the main model (branch main-model). The calls that pass
+# one send the main model's seeds: each sample's index for the format-choice readings, the prior and state-score runs,
+# the ablations_4_7 state-score runs and planner-likelihood samples, and the scene readers' candidate readings.
+DEFAULT_SEED = 0
 
 
 def sampling_parameters(thinking_switch):
@@ -69,13 +68,14 @@ def sampling_parameters(thinking_switch):
 # thinking off no budget is sent, so the body is the same as a request that never named one.
 # The service's limits, probed on 2026-12-06 with qwen3.8-flash: max_tokens is refused above 131072, thinking on or off
 # ("Range of max_tokens should be [1, 131072]"), and thinking_budget above 262144 ("... not greater than 262144"); both
-# maxima are accepted together, and reasoning tokens do not count against max_tokens. Every limit below is set to
-# them, so no reply or thinking is cut off by a lower limit of ours.
+# maxima are accepted together, and reasoning tokens do not count against max_tokens. The reply limits below are set
+# to the max_tokens maximum, so no reply is cut off by a lower limit of ours. Thinking budgets are not raised: they
+# stay at the main model's values (DEFAULT_THINKING_BUDGET and the budgets requests set themselves).
 MAX_OUTPUT_TOKENS = 131072
 MAX_THINKING_BUDGET = 262144
-# The budget of every request with thinking on that does not set its own (components 0, 1, 4, 5, the state scores
-# and 6 with the switch on).
-DEFAULT_THINKING_BUDGET = MAX_THINKING_BUDGET
+# The budget of every main-model request with the switch on (components 0, 1, 4, 5, the state scores and 6), as on the
+# main model.
+DEFAULT_THINKING_BUDGET = 16000
 JSON_OUTPUT_TOKENS = MAX_OUTPUT_TOKENS
 MIN_OPTIONS = 2
 MAX_OPTIONS = 20
@@ -261,16 +261,6 @@ def _wait_before_resend(failed_attempts: int) -> None:
         time.sleep(2 ** (failed_attempts - 1))
 
 
-def request_seed(run: str, position: dict) -> int:
-    """Return the service seed of the ask at position in run: SHA-256 of both as sorted-key JSON, modulo SEED_RANGE.
-
-    Another run or position gives another seed unless the 31-bit values collide. Raises TypeError if position cannot
-    be serialized as JSON.
-    """
-    blob = json.dumps([run, position], sort_keys=True, ensure_ascii=False)
-    return int.from_bytes(hashlib.sha256(blob.encode()).digest()[:8], "big") % SEED_RANGE
-
-
 class TransportFailure(RuntimeError):
     """A request timed out, was aborted by the service, met a server error or lost its connection on every attempt.
 
@@ -279,8 +269,8 @@ class TransportFailure(RuntimeError):
 
 
 class PositionError(Exception):
-    """A request without a run name, at a position that is not a JSON dict naming its stage, at a position already asked
-    in the run, or with its own seed.
+    """A request without a run name, at a position that is not a JSON dict naming its stage, or at a position already
+    asked in the run.
 
     A mistake in the calling code that stops the command; not a ValueError, so no handler of invalid replies takes it.
     """
@@ -428,16 +418,16 @@ class VLMClient:
         """Return the decoded completion for messages, asked at position in this client's run, with request overrides params.
 
         position names the stage that asks and every index that tells this ask from the others of its stage: a dict
-        with "stage" and JSON values. Within one run no two asks share a position. The request carries the seed
-        request_seed(run, position). A stored reply is returned only for the same model, run, position and body,
-        which happens only when a run is resumed; any other ask is sent and its reply stored.
+        with "stage" and JSON values. Within one run no two asks share a position. The request carries the seed params
+        give, else DEFAULT_SEED, as on the main model. A stored reply is returned only for the same model, run, position
+        and body, which happens only when a run is resumed; any other ask is sent and its reply stored.
 
         Every request carries the run's sampling parameters (sampling_parameters(); SAMPLING_PARAMETERS or, with the
         global switch on, THINKING_SAMPLING_PARAMETERS). enable_thinking defaults to the global switch
         (Settings.thinking); thinking_budget is sent only when thinking is on (default DEFAULT_THINKING_BUDGET).
 
-        Raises PositionError without a run, for a position that is not a JSON dict naming its stage or that this
-        client asked before, or for params that set the seed; ValueError for params that set a sampling parameter;
+        Raises PositionError without a run, or for a position that is not a JSON dict naming its stage or that this
+        client asked before; ValueError for params that set a sampling parameter;
         ConnectionError for an unreachable server, TransportFailure when every attempt timed out, was aborted by the
         service, met a server error or lost its connection, RuntimeError for other HTTP rejection, ValueError for
         invalid JSON, TypeError for unserializable parameters and sqlite3.Error on cache failure.
@@ -454,8 +444,6 @@ class VLMClient:
         fixed = sorted(sampling.keys() & params.keys())
         if fixed:
             raise ValueError(f"sampling parameters are the same for every request: {', '.join(fixed)}")
-        if "seed" in params:
-            raise PositionError("the seed comes from the run name and the position")
         pixels = self.settings.image_min_tokens * PIXELS_PER_TOKEN
         size = {"min_pixels": pixels}
         if pixels > EXPLICIT_MAX_PIXELS_THRESHOLD:
@@ -470,7 +458,7 @@ class VLMClient:
         params = dict(params)
         thinking = params.pop("enable_thinking", self.settings.thinking)
         budget = params.pop("thinking_budget", DEFAULT_THINKING_BUDGET)
-        body = dict(model=self.model_id, messages=sized, **sampling, seed=request_seed(self.run, position),
+        body = dict(model=self.model_id, messages=sized, **sampling, seed=params.pop("seed", DEFAULT_SEED),
                     enable_thinking=thinking)
         if thinking:
             body["thinking_budget"] = budget

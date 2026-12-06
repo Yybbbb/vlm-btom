@@ -203,7 +203,8 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
     """Read k readings per trial (0 to k - 1). stimuli holds each trial's labelled pictures (inputs.Stimulus).
 
     A reading request carries reading_prefix (the instruction text), the trial's pictures and the format; attempt a
-    of reading r is the stage "format_reading" at position (task and format) with the trial, reading r and attempt a.
+    of reading r is the stage "format_reading" at position (task and format) with the trial, reading r and attempt a,
+    sent with seed r (every attempt of the reading), as the main model samples its readings with seeds 0 to k - 1.
     rating, for the rating-agreement format choice only, is (prefix, questions): each valid reading's text
     is then rated on the participant questions after prefix (the instructions with their pictures), with
     the question picture where there is one, as the stage "reading_rating" with the trial and reading.
@@ -228,7 +229,7 @@ def series(client, candidates, stimuli, trials, reading_prefix, stimulus, k, rat
             notes = []
             try:
                 record = validate(client.json(prompt, position=dict(where, stage="format_reading", attempt=attempt),
-                                              **params), candidate, count, notes)
+                                              seed=reading, **params), candidate, count, notes)
                 validated.append((attempt, record, notes))
                 has_observation = any(map(observed, record.values()))
                 problems = [n for n in notes if n["kind"] == "extra_key" or

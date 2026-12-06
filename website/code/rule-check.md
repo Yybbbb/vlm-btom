@@ -9,7 +9,7 @@ Ablation `rule_check` ([reading weights](reading-weights.md#weights)), run by `r
 
 | Setting | Value |
 | --- | --- |
-| Thinking | Both requests always think, with budget 262,144 (`RULE_CHECK_THINKING_BUDGET`) and `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`), the service's maxima ([requests](reading-weights.md#requests)). JSON reply; one correction for an invalid reply, as for the key steps. A transport failure gets no correction. |
+| Thinking | Both requests always think, with budget 8,000 (`RULE_CHECK_THINKING_BUDGET`) and `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`, the service's maximum) ([requests](reading-weights.md#requests)). JSON reply; one correction for an invalid reply, as for the key steps. A transport failure gets no correction. |
 | Readings checked | Every valid reading of a trial with an environment ([reading weights](reading-weights.md#weights)). |
 | Requests per trial | One key-step request per reading, then 1 + number of readings (at most 15 + 1 + 15), each with at most one correction. A trial without an environment gets no rules or check requests. Totals per task: [requests](reading-weights.md#requests). |
 | `ablations_0_3/rule_check/checks.json` | Per trial: the rules, or null with the reason; per format, each reading's answers, v and n, or the reason it has none. |
@@ -20,5 +20,5 @@ Ablation `rule_check` ([reading weights](reading-weights.md#weights)), run by `r
 
 | Step | Rule |
 | --- | --- |
-| Key steps, one per reading | One text-only thinking request (budget 262,144 and `max_tokens` 131,072, the service's maxima; one correction; `ablations_0_3/key_steps.py`): instruction text (pictures not shown), the reading, the task's moves and the picture numbering. Reply: at most three steps (one, in picture 0, for a single-picture task), each the picture in which the move first shows, the move made and the other moves possible then, all from the task's list; and `reveals_action`, the objects and entries whose cue, definition or value shows a move or what it changed. Names must exist in the format. |
+| Key steps, one per reading | One text-only thinking request (budget 3,000 and `max_tokens` 131,072, the service's maximum; one correction; `ablations_0_3/key_steps.py`): instruction text (pictures not shown), the reading, the task's moves and the picture numbering. Reply: at most three steps (one, in picture 0, for a single-picture task), each the picture in which the move first shows, the move made and the other moves possible then, all from the task's list; and `reveals_action`, the objects and entries whose cue, definition or value shows a move or what it changed. Names must exist in the format. |
 | Environment | From the trial's first reading with a valid key-step reply, in the order everything, predicates, scene_graph, positions, grid: the reading before the agent acts (`situation.environment`), without the objects and entries its reply names in `reveals_action`. A trial with no such reading has no environment. |

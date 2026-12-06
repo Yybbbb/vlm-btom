@@ -4,7 +4,7 @@
 
 ## 请求
 
-`VLMClient.chat` 将 `VLMClient.model_id` 给出的模型名和消息发送至 `/chat/completions`。每个请求都在请求体顶层带上下列采样设置；调用时设置其中任一项会在发送前报错。每个请求在某次运行的某个位置上发出，种子为 `request_seed(run, position)`（见[运行、位置与回复缓存](#runs-positions-and-the-reply-cache)）；调用时自行传入种子会被拒绝，重复采样各在自己的位置上发出。`enable_thinking` 默认取全局开关 `VLM_THINKING`（未设为 1 时关闭）。开思考时在请求体顶层发送该调用的 `thinking_budget`（默认 `DEFAULT_THINKING_BUDGET`，262,144），关闭时不发送。服务的上限（2026-12-06 探测）为 `max_tokens` 131,072（`MAX_OUTPUT_TOKENS`）和 `thinking_budget` 262,144（`MAX_THINKING_BUDGET`），开不开思考都一样，且推理 token 不计入 `max_tokens`；客户端的默认值即为这两个上限。`score_options` 始终发送 `enable_thinking=False`，因为它从第一个输出 token 读字母概率。开思考的消融自行设置 `enable_thinking=True`。
+`VLMClient.chat` 将 `VLMClient.model_id` 给出的模型名和消息发送至 `/chat/completions`。每个请求都在请求体顶层带上下列采样设置；调用时设置其中任一项会在发送前报错。每个请求在某次运行的某个位置上发出（见[运行、位置与回复缓存](#runs-positions-and-the-reply-cache)），种子为调用传入的种子，未传入时为 `DEFAULT_SEED`（0），与主模型相同；重复采样各在自己的位置上发出。`enable_thinking` 默认取全局开关 `VLM_THINKING`（未设为 1 时关闭）。开思考时在请求体顶层发送该调用的 `thinking_budget`（默认 `DEFAULT_THINKING_BUDGET`，16,000，与主模型相同），关闭时不发送。服务的上限（2026-12-06 探测）为 `max_tokens` 131,072（`MAX_OUTPUT_TOKENS`）和 `thinking_budget` 262,144（`MAX_THINKING_BUDGET`），开不开思考都一样，且推理 token 不计入 `max_tokens`；客户端 JSON 回复的默认 `max_tokens` 即为该上限，思考预算则保持主模型的取值。`score_options` 始终发送 `enable_thinking=False`，因为它从第一个输出 token 读字母概率。开思考的消融自行设置 `enable_thinking=True`。
 
 | 字段（`SAMPLING_PARAMETERS`） | 取值 |
 | --- | --- |
@@ -37,8 +37,8 @@
 | --- | --- |
 | 运行 | `VLMClient(run=...)`，取自命令的 `--run NAME`（默认按日期、时间和进程号新起一个名字，即 `YYYY-MM-DD-HHMMSS-<pid>`，如 `2026-12-02-153012-48213`，因此同一秒启动的两个进程不会共用一次运行）。客户端没有运行名时 `chat` 拒绝发送。`check_api` 不接受 `--run`：其探测请求经 `_request` 发出，不带运行名和种子，也不读写缓存记录（其客户端会打开缓存文件，但不读写任何记录）。 |
 | 位置 | 传给 `chat`、`text`、`json` 和 `score_options`：由 JSON 值组成的字典，含 `stage`（这次提问的用途）以及把它与同一阶段其他提问区分开的全部索引。每个调用处显式给出，线程不会改变它。`score_options` 追加 `option_order`；重试的提问带上 `attempt`。 |
-| 错误 | `PositionError` 使命令停止：没有运行名、位置缺 `stage` 或不是 JSON、该客户端已问过的位置，或调用方自行传入种子。它不是 `ValueError`，因此处理无效回复的代码不会接住它。 |
-| 种子 | `request_seed(run, position)`：将 `[run, position]` 按键排序序列化为 JSON，取 SHA-256 的前 8 个字节，对 2^31 取模，范围 0 至 2,147,483,647，即服务公布的种子范围 [0, 2^31−1]（[OpenAI 兼容 Chat 接口参考](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)）。除非 31 位取值恰好相撞，不同运行或不同位置的种子不同；续跑时种子不变。 |
+| 错误 | `PositionError` 使命令停止：没有运行名、位置缺 `stage` 或不是 JSON、或该客户端已问过的位置。它不是 `ValueError`，因此处理无效回复的代码不会接住它。 |
+| 种子 | 调用未传入种子时为 `DEFAULT_SEED`（0），与主模型相同：`format_reading` 第 r 次读图用种子 r（每次尝试都是）；`prior` 和 `state_scores` 第 k 次运行用种子 k（每次尝试都是）；`run_ablations_4_7` 中 `joint_likelihood` 第 s 次采样用种子 s；`path_reading`、`region_reading` 和 `pointer` 第 k 次读图（或序号 k）用种子 k。续跑时种子不变。 |
 | 缓存键 | `request_key`：将 `[model, run, position, body]` 按键排序序列化为 JSON 后计算 SHA-256；提示文字、图片字节、像素限制、采样设置和推理参数都在请求体中。`ResponseCache.put` 保留每个键的首条回复。 |
 | 续跑 | 以相同的 `--run` 运行同一命令：已回答的位置取已存回复；其余提问，以及已回答位置上内容有变的请求，都会发送。 |
 | 传输失败 | 不写入缓存，续跑时重新发送。 |
@@ -74,7 +74,7 @@
 | `reading`（`run_task`、`infer_mental_states`、`run_ablations_0_3`） | 该读法在 `run_task` 中自身的序号，0–2，被丢弃的读法也计入。`infer_mental_states` 和 `run_ablations_0_3` 只就有效读法提问，但沿用这一序号；两者保存的失败记录中的 `reading_index`，以及 `infer_mental_states` 的 `dropped_reading` 记录中的 `reading`，都是同一序号。 |
 | `attempt` | `format_reading`（与保存的 `selected_attempt` 一致）、`variables`、`prior`、`state_scores`、`joint_likelihood` 和 `vlm_posterior` 从 1 起计；其余阶段从 0 起计。 |
 | `likelihood` | 发出请求的组件 6 做法：主似然或某个似然对照。 |
-| `repeat`（`prior`、`state_scores`） | 第几次运行，0–2；每次运行各有自己的位置，因而各有自己的种子。 |
+| `repeat`（`prior`、`state_scores`） | 第几次运行，0–2；每次运行各有自己的位置，第 k 次用种子 k。 |
 | `variable`、`state`、`question` | 变量名；状态在该任务状态列表中的序号，从 0 起计；题目的标签。 |
 | `ablation`、`sample`（`run_ablations_4_7`） | `ablation`：该消融的结果行，`original_states` 或 `original_model_vlm_likelihood`。`sample`：真值读法的第几次采样，0–14，同时决定状态的排列顺序。 |
 | 输出中的逐读法列表 | `likelihoods.json`（及各似然对照的文件）、检查文件（`ablations_0_3/<check>/checks.json`）和 `ablations_0_3/<ablation>/reading_weights.json` 中，逐读法的列表按有效读法的顺序排列，不注明序号。`representation/format_choice/<format>.json` 将它们对应到 `run_task` 序号：有效读法即其中带记录的读法，按列表顺序排列，读法在该列表中的位置就是其序号。 |

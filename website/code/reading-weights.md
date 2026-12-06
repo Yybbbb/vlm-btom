@@ -94,7 +94,7 @@ Every row is scored as the main model is ([scoring](scoring.md)): per question a
 
 ## Requests {#requests}
 
-The key steps, the rule check and picture agreement always think, whatever `VLM_THINKING` says, and send a JSON reply with the service's maxima: thinking budget 262,144 (`MAX_THINKING_BUDGET`) and `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`). On this service `max_tokens` bounds the reply after thinking, not thinking and reply together (probed 2026-12-06). The whole-reading match is an option question: it reads the answer letter from the first output token, so it cannot think.
+The key steps, the rule check and picture agreement always think, whatever `VLM_THINKING` says, and send a JSON reply with `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`, the service's maximum) and the main model's thinking budgets: 3,000 for the key steps, 8,000 for the rule check and picture agreement. On this service `max_tokens` bounds the reply after thinking, not thinking and reply together (probed 2026-12-06). The whole-reading match is an option question: it reads the answer letter from the first output token, so it cannot think.
 
 Requests over all trials, without corrections: at most, with 15 readings per trial; estimated, with the mean readings per trial of the saved runs before 2026-12-01 (older format design), every trial having an environment.
 

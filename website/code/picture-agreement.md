@@ -17,7 +17,7 @@ Values are written as JSON, as in the reading's text. A reading with no claim ge
 
 | Setting | Value |
 | --- | --- |
-| Thinking | Always on, with budget 262,144 (`PICTURE_AGREEMENT_THINKING_BUDGET`) and `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`), the service's maxima ([requests](reading-weights.md#requests)). A collection has no item limit. JSON reply; one correction for an invalid reply. A transport failure gets no correction. |
+| Thinking | Always on, with budget 8,000 (`PICTURE_AGREEMENT_THINKING_BUDGET`) and `max_tokens` 131,072 (`MAX_OUTPUT_TOKENS`, the service's maximum) ([requests](reading-weights.md#requests)). A collection has no item limit. JSON reply; one correction for an invalid reply. A transport failure gets no correction. |
 | Readings checked | Every valid reading of every trial ([reading weights](reading-weights.md#weights)). |
 | Requests | One per reading with a claim, each with at most one correction. Totals per task: [requests](reading-weights.md#requests). |
 | `ablations_0_3/picture_agreement/checks.json` | Per trial, per format: each reading's claims and answers, v and n, or the reason it has none. |

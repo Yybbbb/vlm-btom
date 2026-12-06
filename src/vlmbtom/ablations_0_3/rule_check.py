@@ -7,11 +7,11 @@ a stated "yes" (the rule is followed) or "no" (broken). A reading that breaks ru
 (reweighting), never read again.
 """
 from vlmbtom.readouts.bayesian import thinking_json
-from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS, MAX_THINKING_BUDGET, join, ordered_map
+from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS, join, ordered_map
 
-# Thinking tokens for the rules reply and for each reading's check reply: the service's maximum (the reply room after
-# thinking is too, MAX_OUTPUT_TOKENS).
-RULE_CHECK_THINKING_BUDGET = MAX_THINKING_BUDGET
+# Thinking tokens for the rules reply and for each reading's check reply, as on the main model (the reply room after
+# thinking is the service's maximum, MAX_OUTPUT_TOKENS).
+RULE_CHECK_THINKING_BUDGET = 8000
 MIN_RULES = 1
 MAX_RULES = 10
 ANSWERS = ("yes", "no")

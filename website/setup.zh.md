@@ -39,7 +39,7 @@ Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两
 | `VLM_THINKING` | `0` | 全局思考开关，`0` 或 `1`。凡是自己没有设置 `enable_thinking` 的请求都跟随它（读选项概率的请求始终不开；开思考的消融自行设置）。设为 `1` 时结果写入 `outputs/models/<model>-thinking/`。 |
 | `WU_REPO` | `data/external/counterfactual_agents` | Wu 数据仓库目录 |
 | `FORMAT_CHOICE_PROMPT_TOKEN_LIMIT` | 未设置 | 格式选择客户端新请求的累计输入 token 上限 |
-| `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | 未设置 | 独立的累计输出 token 上限。用量返回前，每个请求预留其 `max_tokens`，思考开启时再加思考预算（提案和读图为 131,072 + 262,144），因为思考不计入 `max_tokens`；上限低于单个请求的预留时，任何请求都不会发出 |
+| `FORMAT_CHOICE_COMPLETION_TOKEN_LIMIT` | 未设置 | 独立的累计输出 token 上限。用量返回前，每个请求预留其 `max_tokens`，思考开启时再加思考预算（提案和读图为 131,072 + 16,000），因为思考不计入 `max_tokens`；上限低于单个请求的预留时，任何请求都不会发出 |
 | `FORMAT_CHOICE_USAGE_LOG` | 缓存旁，按接口与模型区分 | 设置任一上限后记录服务端报告的用量。同一账本一次供一个运行中的预算客户端使用。显式路径指定各次运行共用的账本。 |
 
 两项上限均未设置时不限制用量，也不读写账本。回复数据库只用于续跑崩溃的运行：已存回复只回答模型名、运行名、位置和请求都相同的提问（见[运行与回复缓存](code/client.zh.md#runs-positions-and-the-reply-cache)）。
@@ -53,7 +53,7 @@ Aboody 转换程序使用 CogGym 与 OSF，在 `outputs/tasks/<task>/` 下为两
 | 传输 | 向 `VLM_BASE_URL/chat/completions` POST 含 `model` 和 `messages` 的 JSON。密钥为空时省略 Authorization 请求头。 |
 | 文本与图片 | 支持系统文本及用户内容数组，其中可含文本和一张或多张图片。`image_url.url` 为 base64 数据 URL（PNG、JPEG、GIF、WebP）。回答文本位于 `choices[0].message.content`。 |
 | 图片尺寸（扩展） | 每个图片项携带 `min_pixels = VLM_IMAGE_MIN_TOKENS × 1024`。该下限超过 2,621,440 像素时同时发送相同值的 `max_pixels`。 |
-| 采样 | 每个请求在顶层接受 `temperature` 0.7、`top_p` 0.8、`top_k` 20、`min_p` 0、`presence_penalty` 1.5 和 `repetition_penalty` 1.0，以及整数 `seed` 和 `max_tokens`。每个请求的种子由运行名和位置得出，取值 0 至 2^31 − 1，即服务公布的种子范围（见 [VLM 客户端](code/client.zh.md#runs-positions-and-the-reply-cache)）。已保存的服务 API 笔记没有记载 `top_p`、`top_k`、`min_p`、`presence_penalty` 和 `repetition_penalty`；服务是否接受请求体顶层的这些字段，以及它们是否影响返回的对数概率，均未确认（见 [VLM 客户端](code/client.zh.md)）。 |
+| 采样 | 每个请求在顶层接受 `temperature` 0.7、`top_p` 0.8、`top_k` 20、`min_p` 0、`presence_penalty` 1.5 和 `repetition_penalty` 1.0，以及整数 `seed` 和 `max_tokens`。每个请求的种子为 0，同一请求采样多次时为该次采样的序号，与主模型相同（见 [VLM 客户端](code/client.zh.md#runs-positions-and-the-reply-cache)）。已保存的服务 API 笔记没有记载 `top_p`、`top_k`、`min_p`、`presence_penalty` 和 `repetition_penalty`；服务是否接受请求体顶层的这些字段，以及它们是否影响返回的对数概率，均未确认（见 [VLM 客户端](code/client.zh.md)）。 |
 | 思考（扩展） | 每次请求均带顶层 `enable_thinking`（默认 false），有思考预算时还带 `thinking_budget`。 |
 | JSON | 接受 `response_format={"type":"json_object"}`，在回答文本中返回可解析的 JSON。 |
 | 选项评分 | 接受 `max_tokens=1`、`logprobs=true`、`top_logprobs=5`。`choices[0].logprobs.content[0].top_logprobs` 须返回非空列表，每项含 `token` 和 `logprob`。缺失的选项字母会被记录。 |

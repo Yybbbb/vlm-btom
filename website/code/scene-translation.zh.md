@@ -15,7 +15,7 @@
 | 所问部分（分组模式） | 各部分的顺序、本次所问部分及其 JSON 形式；从第二部分起，还有之前已翻译的部分，以 JSON 给出。 |
 | 任务 | 填入读法陈述或蕴含的每个取值，用给出的几何信息把其他单位、坐标系或名称换算成布局的。覆盖整张图的坐标系跨越图片的实际尺寸，因此其位置按图片尺寸与坐标系范围之比缩放；读法的格子网格与给出的网格几何不一致时，以给出的几何为准。只有无法得知的取值才写 null；为每个取值加标签（[回复](#reply)）。整个场景的请求以“Translate the reading into one scene of this layout”开头；某一部分的请求以“Translate this part of the scene from the reading”开头，其示例标签路径都是该部分的路径。 |
 
-思考遵循 `VLM_THINKING`：请求不设置 `enable_thinking`，开关开启时客户端发送其默认预算 262,144，即服务的上限。回复为 JSON，`max_tokens` 为 131,072（`SCENE_TRANSLATION_TOKENS`，即服务的上限 `MAX_OUTPUT_TOKENS`），即思考之后的回复空间。被服务截断的回复（finish reason 为 `length`）属于结构错误，获得那一次纠正。
+思考遵循 `VLM_THINKING`：请求不设置 `enable_thinking`，开关开启时客户端发送其默认预算 16,000（`DEFAULT_THINKING_BUDGET`）。回复为 JSON，`max_tokens` 为 131,072（`SCENE_TRANSLATION_TOKENS`，即服务的上限 `MAX_OUTPUT_TOKENS`），即思考之后的回复空间。被服务截断的回复（finish reason 为 `length`）属于结构错误，获得那一次纠正。
 
 ## 布局 {#layouts}
 

@@ -14,8 +14,8 @@ paper's are too many) with their prior (uniform) and their answer mapping, and c
     belief grid) at the same beta, for reference: it differs from original_model in the coarsening alone.
 - original_model_vlm_likelihood: the VLM's joint written likelihood (the main model's component 6 prompt) on the truth
   reading (representation/truth_reading.py), SAMPLES times per trial (sample s, the states listed in an order shuffled
-  with s; asked at the stage "joint_likelihood" with the task, ablation, trial, sample and attempt), each sample's
-  posterior mixed with equal weight, as the main model mixes its 15 readings.
+  with s and the request sent with seed s; asked at the stage "joint_likelihood" with the task, ablation, trial, sample
+  and attempt), each sample's posterior mixed with equal weight, as the main model mixes its 15 readings.
 """
 import csv
 import json
@@ -160,8 +160,8 @@ def published(task, ids):
 
 def seeded_reading(client, header_, text, states, agent, sample, weight, position):
     """The main model's joint written likelihood for one text, as sample number sample: the states listed in an order
-    shuffled with sample as the random seed, the request asked at position (which names the trial) with sample and
-    the attempt. Return its record (likelihood.reading_record) and issues."""
+    shuffled with sample as the random seed, the request sent with seed sample and asked at position (which names the
+    trial) with sample and the attempt. Return its record (likelihood.reading_record) and issues."""
     ids = [f"S{i}" for i in range(1, len(states) + 1)]
     order = list(range(len(states)))
     random.Random(sample).shuffle(order)
@@ -174,7 +174,7 @@ def seeded_reading(client, header_, text, states, agent, sample, weight, positio
         try:
             value = check_joint(client.json(request, position=dict(position, stage="joint_likelihood", sample=sample,
                                                                    attempt=attempt),
-                                            max_tokens=JOINT_OUTPUT_TOKENS), ids)
+                                            seed=sample, max_tokens=JOINT_OUTPUT_TOKENS), ids)
             break
         except TransportFailure as error:
             issues.append(dict(kind="transport_failure", reason=str(error)))

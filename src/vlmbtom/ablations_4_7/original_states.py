@@ -4,7 +4,7 @@ Only the state list changes. The main model's component 4 has the VLM list the v
 and their levels; here the original papers' variables are given instead, each coarsened to a few levels (the papers'
 state spaces are continuous or far too large for one request listing every state), with about as many states as the
 VLM listed. Everything after is the main model's own procedure: code enumerates the states; the VLM writes each
-level's prior (component 5) and each level's state scores, with the same prompts and runs; component 6 is the
+level's prior (component 5) and each level's state scores, with the same prompts, runs and seeds; component 6 is the
 joint written likelihood on the same readings; components 7-8 are unchanged. Every request is asked at the main
 model's stage and indices with the task and ablation "original_states", so that it is told apart from the other
 ablations of the same run. The prior and the scores therefore
@@ -107,8 +107,8 @@ ORIGINAL_SCORES = {
 
 def task_states(client, header, queries, groups, agent, variables, position):
     """Return the task's state record from the given variables: the main model's mental_states.build after its
-    component 4 (enumeration, the VLM's priors and state scores with the same prompts and runs), asked at position
-    (the task and ablation) with mental_states' stages."""
+    component 4 (enumeration, the VLM's priors and state scores with the same prompts, runs and seeds), asked at
+    position (the task and ablation) with mental_states' stages."""
     formats, scales = question_formats(queries)
     shown = QUESTIONS.format(questions=json.dumps(formats, ensure_ascii=False, indent=1))
     states = enumerate_states(variables)
@@ -134,7 +134,7 @@ def task_states(client, header, queries, groups, agent, variables, position):
         try:
             table, faults = mental_states._validated(
                 client, prompt, lambda reply: check_scores(reply, variables, scales),
-                position=dict(position, stage="state_scores", repeat=repeat),
+                position=dict(position, stage="state_scores", repeat=repeat), seed=repeat,
                 max_tokens=SCORES_OUTPUT_TOKENS, what=f"state scores (repeat {repeat})")
             return dict(repeat=repeat, faults=faults, questions=table, error=None)
         except (InvalidTaskStates, TransportFailure) as error:

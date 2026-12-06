@@ -8,12 +8,12 @@ is run.
 """
 from vlmbtom.readouts.bayesian import thinking_json
 from vlmbtom.representation.format_choice.situation import environment
-from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS, MAX_THINKING_BUDGET, join, ordered_map
+from vlmbtom.vlm.client import MAX_OUTPUT_TOKENS, join, ordered_map
 
 MAX_KEY_STEPS = 3
-# Thinking tokens for the key-step reply: the service's maximum (the reply room after thinking is too,
-# MAX_OUTPUT_TOKENS).
-KEY_STEPS_THINKING_BUDGET = MAX_THINKING_BUDGET
+# Thinking tokens for the key-step reply, as set with the key-step design and as on the main model (the reply room
+# after thinking is the service's maximum, MAX_OUTPUT_TOKENS).
+KEY_STEPS_THINKING_BUDGET = 3000
 REPLY_KEYS = ("steps", "reveals_action")
 SINGLE_PICTURE = "There is one picture, numbered 0. It shows the outcome of one move, so give at most one step, in picture 0."
 SEVERAL_PICTURES = ("Pictures are numbered from 0 to {last}. Picture 0 shows the situation before any move, "

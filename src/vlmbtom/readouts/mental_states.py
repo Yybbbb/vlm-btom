@@ -7,20 +7,22 @@
    Code enumerates every combination of levels, one per variable, as a state.
 5. Priors: per variable, the VLM writes for each level the share of this experiment's trials in which the agent is at
    that level, before any behaviour is seen: whole-number percentages of at least 1 that add up to 100. Text only
-   (the instruction text), PRIOR_RUNS runs (repeats 0, 1, 2); check_prior rejects a reply that misses a level, gives a
-   level less than 1 or more than 99, or does not add up to 100 (within PERCENT_TOLERANCE), and asks again. Each run
-   is normalized and the runs are averaged. Option probabilities are not read: one question over all levels put
-   nearly all mass on one level (pilot, 2026-12-02).
+   (the instruction text), PRIOR_RUNS runs (repeats 0, 1, 2, sent with seeds 0, 1, 2); check_prior rejects a reply
+   that misses a level, gives a level less than 1 or more than 99, or does not add up to 100 (within
+   PERCENT_TOLERANCE), and asks again. Each run is normalized and the runs are averaged. Option probabilities are not
+   read: one question over all levels put nearly all mass on one level (pilot, 2026-12-02).
    A state's prior is the product of its levels' probabilities, normalized over the states.
    State scores: given the variables and levels, the VLM says which variables each question asks about (one, or two
    jointly) and writes each level's (or each combination's) answer on the question's scale; text only, thinking off,
-   SCORE_RUNS runs (repeats 0, 1, 2). Code looks up every state's answer in each valid run and averages over the runs.
+   SCORE_RUNS runs (repeats 0, 1, 2, sent with seeds 0, 1, 2). Code looks up every state's answer in each valid run and
+   averages over the runs.
    Code only checks the order of the scores (check_scores) and lists what it finds for a person to read; it corrects
    nothing.
 
 The result is archived per model and task (prepare): a later run reads the archive instead of asking again, and
 refuses an archive made from other prompts. Every request is asked at the task's position with its stage
 ("variables", "prior", "state_scores" or "probability_score"), its repeat where it has repeats, and its attempt.
+Seeds are the main model's: repeat k is sent with seed k (each of its attempts), every other request with seed 0.
 """
 import hashlib
 import itertools
@@ -185,7 +187,8 @@ def check_prior(reply, variable):
 
 def variable_prior(client, header, agent, variable, position):
     """Return each level's prior probability (component 5) and the runs: the mean over PRIOR_RUNS runs of each run's
-    weights normalized. Run k is asked at position (the task) with stage "prior", the variable's name and repeat k.
+    weights normalized. Run k is asked at position (the task) with stage "prior", the variable's name and repeat k, with
+    seed k.
     Raise InvalidTaskStates when every run fails validation; transport failures propagate."""
     prompt = join(header, PRIOR.format(agent=agent, description=variable["description"],
                                        levels=json.dumps(variable["levels"], ensure_ascii=False)))
@@ -194,7 +197,7 @@ def variable_prior(client, header, agent, variable, position):
         try:
             weights, faults = _validated(client, prompt, lambda reply: check_prior(reply, variable),
                                          position=dict(position, stage="prior", variable=variable["name"],
-                                                       repeat=repeat),
+                                                       repeat=repeat), seed=repeat,
                                          max_tokens=PRIOR_OUTPUT_TOKENS,
                                          what=f"prior of {variable['name']} (repeat {repeat})")
             return dict(repeat=repeat, weights=dict(zip(variable["levels"], weights, strict=True)), faults=faults,
@@ -257,15 +260,15 @@ def check_scores(reply, variables, scales):
     return result
 
 
-def _validated(client, prompt, validate, *, position, max_tokens, what):
+def _validated(client, prompt, validate, *, position, seed, max_tokens, what):
     """Ask for JSON until validate accepts the reply, ATTEMPTS times at most, attempt k at position (which names the
-    stage) with attempt k. Return the value and the faults met.
+    stage) with attempt k, every attempt with seed. Return the value and the faults met.
 
     Raise InvalidTaskStates when every attempt fails; transport failures propagate."""
     request, faults = prompt, []
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            return validate(client.json(request, position=dict(position, attempt=attempt),
+            return validate(client.json(request, position=dict(position, attempt=attempt), seed=seed,
                                         max_tokens=max_tokens)), faults
         except (KeyError, TypeError, ValueError) as error:
             faults.append(str(error))
@@ -348,7 +351,7 @@ def build(client, header, queries, groups, agent, position):
     shown = QUESTIONS.format(questions=json.dumps(formats, ensure_ascii=False, indent=1))
     try:
         variables, variable_faults = _validated(client, prompts(header, queries, agent), check_variables,
-                                                position=dict(position, stage="variables"),
+                                                position=dict(position, stage="variables"), seed=0,
                                                 max_tokens=VARIABLES_OUTPUT_TOKENS, what="component 4 (variables)")
         states = enumerate_states(variables)
         answers = ordered_map(client, lambda v: variable_prior(client, header, agent, v, position), variables)
@@ -370,7 +373,7 @@ def build(client, header, queries, groups, agent, position):
     def run(repeat):
         try:
             table, faults = _validated(client, prompt, lambda reply: check_scores(reply, variables, scales),
-                                       position=dict(position, stage="state_scores", repeat=repeat),
+                                       position=dict(position, stage="state_scores", repeat=repeat), seed=repeat,
                                        max_tokens=SCORES_OUTPUT_TOKENS, what=f"state scores (repeat {repeat})")
             return dict(repeat=repeat, faults=faults, questions=table, error=None)
         except (InvalidTaskStates, TransportFailure) as error:

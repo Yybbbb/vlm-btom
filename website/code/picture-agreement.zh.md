@@ -17,7 +17,7 @@
 
 | 设置 | 取值 |
 | --- | --- |
-| 思考 | 始终开启，预算 262,144（`PICTURE_AGREEMENT_THINKING_BUDGET`），`max_tokens` 131,072（`MAX_OUTPUT_TOKENS`），均为服务的上限（[请求](reading-weights.zh.md#requests)）。集合没有项数上限。JSON 回复；回复无效时可纠正一次。传输失败不纠正。 |
+| 思考 | 始终开启，预算 8,000（`PICTURE_AGREEMENT_THINKING_BUDGET`），`max_tokens` 131,072（`MAX_OUTPUT_TOKENS`，服务的上限）（[请求](reading-weights.zh.md#requests)）。集合没有项数上限。JSON 回复；回复无效时可纠正一次。传输失败不纠正。 |
 | 检查哪些读法 | 每个试次的每份有效读法（[读法权重](reading-weights.zh.md#weights)）。 |
 | 请求数 | 每份有断言的读法一个，每个至多纠正一次。各任务合计见[请求](reading-weights.zh.md#requests)。 |
 | `ablations_0_3/picture_agreement/checks.json` | 逐试次、按格式：每份读法的断言和回答、v 和 n，或没有回答的原因。 |

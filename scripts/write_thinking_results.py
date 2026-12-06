@@ -27,7 +27,7 @@ AS_PRIOR = "format_choice/no_behaviour_as_prior/all_formats_mixed/bayesian"
 # The batch the setup paragraph describes, started 2026-12-06; its relaunches and single resends resume from the reply
 # cache (outputs/logs/main_model_c03*.log, *_resend.log). A finished task whose inference ran under another run name
 # stops the script, so the paragraph is not written over another batch's results.
-BATCH = "c03-main-2026-12-06"
+BATCH = "c03-main-2026-12-06b"
 
 
 def load(folder, name):
@@ -55,17 +55,12 @@ def short(m, series, d):
 
 def main_section(done):
     sampling = "、".join(f"{k} {0 if v == 0 else v}" for k, v in THINKING_SAMPLING_PARAMETERS.items())
-    # The sentence on Aboody 寻蛋's archive: its task_states.json was written 2026-12-06 00:04, during batch
-    # c03-main-2026-12-05 (outputs/logs/main_model_c03.log, started 00:00), before commit 9ccd4e4 (01:14) raised the
-    # thinking budget from 16,000; its replies' reasoning tokens, read from the reply cache, are at most 9,810.
     lines = ["### 1.2 开思考（`VLM_THINKING=1`）", "",
-             f"设置：全局开关开思考，主模型的每个请求都思考；采样用千问开思考的建议值（{sampling}）；思考预算 {DEFAULT_THINKING_BUDGET:,}（服务上限）；"
+             f"设置：全局开关开思考，主模型的每个请求都思考；采样用千问开思考的建议值（{sampling}）；思考预算 {DEFAULT_THINKING_BUDGET:,}；"
              f"回复上限 ⓪① {MAX_OUTPUT_TOKENS:,}（服务上限），④ {VARIABLES_OUTPUT_TOKENS:,}、⑤ {PRIOR_OUTPUT_TOKENS:,}、状态分数 {SCORES_OUTPUT_TOKENS:,}、"
              f"⑥ {JOINT_OUTPUT_TOKENS:,}；总并发 32（baker1 一个进程 19，其余四个任务依次在另一个进程 13）。"
              f"批次 `{BATCH}`，2026-12-06 开始；中途的重启和单独重发都从回复缓存续跑（见 `outputs/logs/` 下的 `main_model_c03*.log` 和 `*_resend.log`）。"
-             "④⑤ 和状态分数开思考重新生成，每个任务一次并存档；寻蛋的存档生成于 2026-12-06 00:04（批次 `c03-main-2026-12-05`），"
-             "早于思考预算从 16,000 改为 262,144，"
-             "其中最长的一次思考 9,810 token，没有到 16,000。", ""]
+             "④⑤ 和状态分数开思考重新生成，每个任务一次并存档。", ""]
     lines += ["| 任务 | 状态数 | n | r [95% 区间] | MAE [95% 区间] | R² | 无预测的试次 | 先验兜底的试次 | 看不出行为的读法 | 常数行 MAE | 人类上限 r（校正后） | 不开思考的 r |",
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     notes, no_off = [], False

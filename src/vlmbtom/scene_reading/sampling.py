@@ -6,7 +6,8 @@ import numpy as np
 
 from ..vlm.client import MAX_OUTPUT_TOKENS, OPTION_ROTATIONS, ordered_map
 
-# The reader protocol samples five readings at the client's shared sampling settings.
+# The reader protocol samples five readings at the client's shared sampling settings, reading k with seed k (seeds 0 to
+# 4, as on the main model).
 CANDIDATE_READINGS = 5
 # Option draws: the most probable option per question, then five random draws (seeds 1 to 5).
 OPTION_DRAWS = 6
@@ -18,12 +19,12 @@ JSON_TOKENS = MAX_OUTPUT_TOKENS
 
 def proposals(client, path, prompt, position):
     """Ask client about picture path with prompt CANDIDATE_READINGS times, reading k at position (which names the
-    stage) with reading k. Yield raw, scene and reason in reading order.
+    stage) with reading k and seed k. Yield raw, scene and reason in reading order.
 
     Client errors propagate. Malformed replies carry a reason."""
     def ask(reading):
         """Return the decoded candidate of one reading. Client errors propagate."""
-        raw = client.text(prompt, image=path, position=dict(position, reading=reading),
+        raw = client.text(prompt, image=path, position=dict(position, reading=reading), seed=reading,
                           max_tokens=JSON_TOKENS, response_format={"type": "json_object"})
         return parse_reply(raw)
 

@@ -91,12 +91,12 @@ class ReadingRequests:
         return scores.probs
 
 
-def _candidate(requests, path, dimensions, walls, patches):
-    """Read path with requests in their current context. Return the scene and pointer pair, reconstruction error
-    and rejection reason after tracking patches and checking movement within dimensions and walls.
+def _candidate(requests, path, dimensions, walls, patches, seed):
+    """Read path with requests in their current context, sent with seed. Return the scene and pointer pair,
+    reconstruction error and rejection reason after tracking patches and checking movement within dimensions and walls.
     """
     pointer, reason = requests.read_json(
-        pointing.prompt(dimensions), path, max_tokens=POINTER_JSON_TOKENS
+        pointing.prompt(dimensions), path, max_tokens=POINTER_JSON_TOKENS, seed=seed
     )
     reason = reason or pointing.validate(pointer, dimensions)
     if reason:
@@ -138,8 +138,8 @@ def _colour_check(requests, pointer, patches, width, crop):
 
 
 def _select_candidate(requests, path, dimensions, walls, patches):
-    """Use requests on first image path to rank readings of patches within dimensions and walls.
-    Return the indexed best candidate, its error and any reason all candidates failed.
+    """Use requests on first image path to rank readings of patches within dimensions and walls, candidate k sent with
+    seed k as on the main model. Return the indexed best candidate, its error and any reason all candidates failed.
     """
     best_error = float("inf")
     best = None
@@ -147,7 +147,7 @@ def _select_candidate(requests, path, dimensions, walls, patches):
     for index in range(CANDIDATE_READINGS):
         requests.stage("pointer", frame=0, index=index)
         candidate, error, reason = _candidate(
-            requests, path, dimensions, walls, patches
+            requests, path, dimensions, walls, patches, index
         )
         if reason:
             requests.failure("rejected_candidate", reason, index=index)

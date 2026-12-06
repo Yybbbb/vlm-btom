@@ -15,8 +15,8 @@ meanings, the cell coordinate convention and how cells sit in the picture, from 
 aboody1 and aboody2, whose grids move by a pixel or so from trial to trial, the grid measured in the trial's picture
 by the scene reader's own code (grid_geometry: the grid lines and their spacing, never an object); in the grouped
 mode, which part is asked and the parts translated before it; then the task (TRANSLATION_TASK). Thinking follows the
-global switch: enable_thinking is not set, and with the switch on the client sends its default budget, the service's
-maximum.
+global switch: enable_thinking is not set, and with the switch on the client sends its default budget
+(DEFAULT_THINKING_BUDGET).
 
 The reply is {"scene": <the scene>, "tags": {<path or path prefix>: "stated" | "filled_in" | "blank"}}: a path's tag
 covers every leaf under it and a longer path overrides a shorter one. Its structure is checked by code
