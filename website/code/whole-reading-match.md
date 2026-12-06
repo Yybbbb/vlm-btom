@@ -1,6 +1,6 @@
 # Whole-reading match (the A/B check)
 
-Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)). Runs in `infer_mental_states` after the likelihood requests (after the rule check and picture agreement and before the predictive checks, when they are on). One option question per reading, thinking off.
+Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)), run by `run_ablations_0_3` on the main model's saved readings (`src/vlmbtom/ablations_0_3/whole_reading_match.py`), after the rule check and picture agreement when they are run. One option question per reading, thinking off.
 
 | Request | Input, in order | Question | Answer |
 | --- | --- | --- | --- |
@@ -9,7 +9,7 @@ Ablation `whole_reading_match` ([reading weights](reading-weights.md#weights)). 
 | Setting | Value |
 | --- | --- |
 | Missing letter | A letter missing from the top 5 log-probabilities in either order leaves the reading without a result, as for the participant questions. |
-| Readings checked | Every valid reading of a trial with an environment ([reading weights](reading-weights.md#weights)). |
+| Readings checked | Every valid reading of every trial ([reading weights](reading-weights.md#weights)). |
 | Requests | Two per reading. Totals per task: [requests](reading-weights.md#requests). |
-| `mental_states/whole_reading_match.json` | Per trial, per format: each reading's P(Yes), or null with the reason. |
-| `diagnostics.json` | `invalid_whole_reading_match`: one reading's question failed in transport, or a letter was missing (with the mean probability mass on the letters and the missing options per order). |
+| `ablations_0_3/whole_reading_match/checks.json` | Per trial, per format: each reading's P(Yes), or null with the reason. |
+| `ablations_0_3/diagnostics.json` | `invalid_whole_reading_match`: one reading's question failed in transport, or a letter was missing (with the mean probability mass on the letters and the missing options per order). |

@@ -1,14 +1,14 @@
 """The agent's key steps in a reading, now used only to write the rule check's trial environment.
 
-The main model's likelihood no longer uses key steps (likelihood.py asks about the whole behaviour). The rule check
+The main model's likelihood does not use key steps (readouts/likelihood.py asks about the whole behaviour). The rule check
 (an ablation of component 2) writes a trial's rules from its environment: the reading text before the agent acts
 (situation.environment), from the first reading whose key-step reply is valid, leaving out the objects and entries
 that reply names as showing the agent's action. trial_environments asks for those replies only when the rule check
-is on, with the same requests as before.
+is run.
 """
-from ..representation.format_choice.situation import environment
-from ..vlm.client import join, ordered_map
-from .bayesian import thinking_json
+from vlmbtom.readouts.bayesian import thinking_json
+from vlmbtom.representation.format_choice.situation import environment
+from vlmbtom.vlm.client import join, ordered_map
 
 MAX_KEY_STEPS = 3
 # Thinking tokens for the key-step reply, as set with the key-step design.

@@ -12,7 +12,8 @@ The main model, as the group decided (Nov 28, 2026):
   equal weights and the five formats mixed with equal weights (all_formats_mixed); gamma = 1 (decided 2026-12-02);
   the ablation fitted_gamma adds each row with gamma fitted leave-one-trial-out over GAMMAS;
 - component 8: each answer is the posterior's expected state score; distribution questions are normalized.
-Controls are off by default (ABLATIONS); each adds rows beside the model's.
+Controls are off by default (ABLATIONS); each adds rows beside the model's. The ablations of components 0-3 (other ways
+to combine the formats, and reading weights) are run on this command's saved inference by run_ablations_0_3.
 """
 import argparse
 import json
@@ -28,15 +29,10 @@ from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.config import ROOT
 from vlmbtom.evaluation.scoring import (CONSTANT_LABEL, paired_statistics, participant_targets, reference_rows, score,
                                         scope_tags)
-from vlmbtom.readouts import (bayesian, forced_choice, free_text_predictive_check, key_steps, likelihood,
-                               mental_states, picture_agreement, rule_check, structured_predictive_check,
-                               whole_reading_match)
-from vlmbtom.readouts.inputs import stimulus
-from vlmbtom.readouts.reweighting import (answer_counts, behaviour_weighting, check_weightings, match_weighting,
-                                          mixture_weights, reweighted, rule_check_combinations)
+from vlmbtom.readouts import bayesian, forced_choice, likelihood, mental_states
 from vlmbtom.representation.format_choice.proposer import CANDIDATES
-from vlmbtom.inference import rating_scale, value_scores
-from vlmbtom.results import load_representations, rating_agreement_file, run_folder, save, save_text, trial_folder
+from vlmbtom.inference import rating_scale
+from vlmbtom.results import load_representations, run_folder, save, save_text, trial_folder
 from vlmbtom.vlm.client import VLMClient, ordered_map
 
 # Component 7's likelihood sharpness: the main model uses gamma = 1; the ablation fitted_gamma adds every row with the
@@ -49,16 +45,10 @@ FITTED = "_fitted_gamma"
 MIXED = "all_formats_mixed"
 # The main model's row: the five formats mixed with equal weights, gamma = 1.
 MAIN_ROW = f"format_choice/{MIXED}/{ROW}"
-# Cost weights of the value score V(R) = log P(a | R) - lambda * C(R), an ablation; lambda = 0 weights the formats by
-# the sum of prior x likelihood.
-COST_WEIGHTS = (0, 0.01, 0.03, 0.1, 0.3, 1)
-VALUE_SELECTIONS = tuple(f"{kind}_lambda_{weight:g}" for weight in COST_WEIGHTS
-                         for kind in ("value_weighted", "best_by_value"))
+# The row of the rating-agreement choice, an ablation of component 0 (run_ablations_0_3); predict computes it.
 RATING_AGREEMENT = "chosen_by_rating_agreement"
-# Ablations, off by default. Other ways to combine or choose the formats (rows beside all_formats_mixed); controls
-# of components 5, the state scores and 6 (every row again under the control's prefix); reading weights in place of
-# the equal ones (every row again under the weighting's prefix).
-FORMAT_CHOICE_ABLATIONS = ("value_score", "rating_agreement")
+# Ablations, off by default: fitted gamma, and controls of components 5, the state scores and 6 (every row again
+# under the control's prefix).
 GAMMA_ABLATIONS = ("fitted_gamma",)
 # Component 6's methods: the main model uses one (--likelihood); each other one can be added as a control.
 LIKELIHOODS = {"yes_no": likelihood.rate, "joint_percent": likelihood.rate_joint,
@@ -70,12 +60,7 @@ MAIN_LIKELIHOOD = "joint_percent"
 # no_behaviour_as_prior gives the main likelihood's readings that do not show the behaviour (joint_percent's
 # shows_behaviour false) equal likelihoods, posterior = prior, instead of leaving them out; no requests.
 MODEL_CONTROLS = ("equal_prior", "no_behaviour_as_prior", "state_scores_by_probability", *LIKELIHOODS)
-PREDICTIVE_CHECKS = (*structured_predictive_check.CHECKS, *free_text_predictive_check.CHECKS)
-READING_WEIGHT_ABLATIONS = ("rule_check", "picture_agreement", "whole_reading_match", *PREDICTIVE_CHECKS,
-                            "behaviour_explanation")
-ABLATIONS = (*FORMAT_CHOICE_ABLATIONS, *GAMMA_ABLATIONS, *MODEL_CONTROLS, *READING_WEIGHT_ABLATIONS)
-# The component 3 checks: with the rule check also on, each adds the rows of their combination.
-COMPONENT_3_CHECKS = ("picture_agreement", "whole_reading_match", *PREDICTIVE_CHECKS)
+ABLATIONS = (*GAMMA_ABLATIONS, *MODEL_CONTROLS)
 
 
 def reading_weights(record, key):
@@ -136,42 +121,14 @@ def format_models(client, rate, ids, headers, names, weights, readings, indices,
     return models
 
 
-def value_choices(models, costs):
-    """Score each available format of one trial by V(R) for every cost weight.
-
-    models maps format names to the trial's model (or None); costs maps them to entry counts.
-    Return P(a | R), C(R), and per weight V(R), the renormalized exp(V(R)) and the best format
-    (ties go to fewer entries, then the name).
-    """
-    available = [name for name, model in models.items() if model is not None and model[0]['posterior'] is not None]
-    result = dict(formats={name: dict(marginal_likelihood=models[name][0]['marginal_likelihood'], cost=costs[name])
-                           for name in available}, cost_weights={})
-    if not available:
-        return result
-    for weight in COST_WEIGHTS:
-        values, mass = value_scores([models[n][0]['marginal_likelihood'] for n in available],
-                                    [costs[n] for n in available], weight)
-        value = dict(zip(available, values.tolist(), strict=True))
-        result['cost_weights'][f'{weight:g}'] = dict(
-            values=value, weights=dict(zip(available, mass.tolist(), strict=True)),
-            best=min(available, key=lambda n: (-value[n], costs[n], n)))
-    return result
-
-
-def trial_values(models, costs, ids):
-    """Return each trial's value choices (value_choices) from the formats' models and entry counts."""
-    return [dict(id=t, **value_choices({name: rows[i] for name, rows in models.items()}, costs[i]))
-            for i, t in enumerate(ids)]
-
-
 def predict(models, states, values, ids, coverage, convert, selections, rating_choices=None, prefix='',
             gammas=GAMMAS, failures=None):
     """Predict every row of selections at each of gammas; return {prefix + selection: {gamma: rows}}.
 
     states is the task's one group of states. all_formats_mixed gives each format with a posterior in the trial
-    equal mass; a format name is that format alone; value rows weight the formats by exp(V(R)) or take the best,
-    from values (P(a | R) at gamma = 1 for every gamma); chosen_by_rating_agreement takes the format rating_choices
-    names for the trial. A row without such a posterior has no prediction for the trial, except that a trial with no
+    equal mass; a format name is that format alone; value rows (ablations_0_3.format_choice) weight the formats by
+    exp(V(R)) or take the best, from values (P(a | R) at gamma = 1 for every gamma); chosen_by_rating_agreement takes
+    the format rating_choices names for the trial. A row without such a posterior has no prediction for the trial, except that a trial with no
     usable reading in any format is predicted from the prior in every row, so that every trial is scored; each such
     trial is logged in failures as prior_fallback.
     """
@@ -233,18 +190,6 @@ def baseline_ratings(folder, task, ids, ratings_file=None):
     return {'frames/forced_choice': [existing['ratings']['frames/forced_choice'][index[t]] for t in ids]}
 
 
-def rating_agreement_choices(folder, task, ids):
-    """Return the format run_task's rating-agreement rule chose for each of ids (None where it chose none)."""
-    path = rating_agreement_file(folder)
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing {path}. Run run_task {task} with --ablations rating_agreement.")
-    chosen = {row['id']: row['chosen'] for row in json.loads(path.read_text())}
-    missing = [t for t in ids if t not in chosen]
-    if missing:
-        raise ValueError(f"{path} has no choice for trials {missing}")
-    return [chosen[t] for t in ids]
-
-
 def output_name(likelihood_method):
     """Return the inference folder name: mental_states for the default likelihood, else mental_states_<method>, so
     that a run with another main likelihood does not overwrite the default one."""
@@ -261,20 +206,13 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     """Infer mental states with the main model on every trial of task (or trial_ids) from the readings of the given
     formats, and add the rows of the named ablations (ABLATIONS).
 
-    value_score and rating_agreement add other ways to combine or choose the formats (rating_agreement reads the
-    per-trial choices run_task saved). equal_prior and state_scores_by_probability add every row again
-    with uniform priors or with state scores read from option probabilities; a likelihood name (LIKELIHOODS) other
-    than likelihood_method adds every row again with that component 6.
-    The reading-weight ablations add every row again with other reading weights: rule_check asks for each trial's
-    rules (from the environment its readings' key steps give) and each reading's answers, picture_agreement asks each
-    reading's claims against the pictures, whole_reading_match asks whether each reading matches the pictures, the
-    structured predictive checks ask each reading's predicted values per step or rolled forward and whether the
-    pictures show them, the free-text predictive checks ask for a description of each later picture and whether the
-    picture matches it, behaviour_explanation needs no request; with rule_check and a component 3 check both on,
-    every row also with the product of their weights, no request. With trial_ids, read the readings that run_task
-    wrote for the same trial selection; gamma is then fitted on those trials only. The predictive checks are refused
-    for a task with a trial of one picture. Once the ablations, trial IDs, saved readings and ratings files are
-    checked, print the client's run name and save it with the outputs (start_run).
+    equal_prior and state_scores_by_probability add every row again with uniform priors or with state scores read
+    from option probabilities; no_behaviour_as_prior every row with the readings that do not show the behaviour given
+    equal likelihoods; a likelihood name (LIKELIHOODS) other than likelihood_method adds every row again with that
+    component 6; fitted_gamma adds every row with gamma fitted leave-one-trial-out. With trial_ids, read the readings
+    that run_task wrote for the same trial selection; gamma is then fitted on those trials only. Once the ablations,
+    trial IDs, saved readings and ratings files are checked, print the client's run name and save it with the outputs
+    (start_run).
     """
     unknown = set(ablations) - set(ABLATIONS)
     if unknown:
@@ -295,10 +233,6 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         if missing or not trials:
             raise ValueError(f"Unknown trial IDs: {sorted(missing)}")
         data = dict(data, trials=trials)
-    predictive = [check for check in PREDICTIVE_CHECKS if check in ablations]
-    if predictive and any(len(trial['images']) < 2 for trial in data['trials']):
-        raise ValueError(f"The predictive check ({', '.join(predictive)}) does not apply to {task}: it needs trials "
-                         "of several pictures")
     queries = data['queries']
     groups = data.get('groups', [])
     agent = module.AGENT
@@ -315,7 +249,6 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     except FileNotFoundError as error:
         raise FileNotFoundError(f"Run run_task to write missing saved readings for {client.model_id} under {source}: {error.filename}") from None
     ratings = baseline_ratings(source, task, ids, ratings_file)
-    rating_choices = rating_agreement_choices(source, task, ids) if 'rating_agreement' in ablations else None
     start_run(out, client.run)
     tags = [q['tag'] for q in queries]
     human = config.loader.human(task)
@@ -324,8 +257,6 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
     failures, coverage, sharpness, likelihoods, extra = [], {}, {}, {}, {}
     headers = [forced_choice.header(t['instructions'], config.introduction) if t.get('instructions') else prefix
                for t in data['trials']]
-    stimuli = [stimulus(t, module) for t in data['trials']]
-    pictures = [len(t['images']) for t in data['trials']]
     weights = {}
     for name in names:
         key = f'format_choice/{name}'
@@ -335,12 +266,8 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
                 failures.append(dict(kind='dropped_reading', trial=t, candidate=name, **dropped))
     readings = [{name: representations.get(t, {}).get('readings', {}).get(f'format_choice/{name}', [])
                  for name in names} for t in ids]
-    records = [{name: representations.get(t, {}).get('records', {}).get(f'format_choice/{name}', [])
-                for name in names} for t in ids]
     # Each valid reading's index in run_task (0 to k - 1, counting dropped readings): its positions' reading.
     indices = [{name: representations.get(t, {}).get('reading_indices', {}).get(f'format_choice/{name}', [])
-                for name in names} for t in ids]
-    formats = [{name: representations.get(t, {}).get('formats', {}).get(f'format_choice/{name}')
                 for name in names} for t in ids]
 
     def convert(row, i, answers, gamma=None):
@@ -360,24 +287,9 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
         extra[f'{likelihood_method}_checks'] = likelihood.joint_checks(models)
     for name, rows in models.items():
         likelihoods[f'format_choice/{name}/{ROW}'] = rows
-    costs = [{name: len(formats[i][name]['entries']) for name in names if formats[i][name] is not None}
-             for i in range(len(ids))]
-    if rating_choices is not None:
-        for t, chosen in zip(ids, rating_choices, strict=True):
-            if chosen is None:
-                failures.append(dict(kind='no_rating_agreement_choice', trial=t,
-                                     reason='no format had a valid rated reading'))
-            elif chosen not in models:
-                failures.append(dict(kind='rating_agreement_choice_not_inferred', trial=t, candidate=chosen,
-                                     reason='the chosen format is not among --candidates'))
     selections = [MIXED, *names]
-    if 'value_score' in ablations:
-        selections += VALUE_SELECTIONS
-    if 'rating_agreement' in ablations:
-        selections.append(RATING_AGREEMENT)
-    value_rows = 'value_score' in ablations
 
-    # Every variant recomputes all selections: the model, its controls and its reading weightings.
+    # Every variant recomputes all selections: the model and its controls.
     variants = {'': (models, states)}
     if 'equal_prior' in ablations:
         uniform = [dict(state, prior=1 / len(states)) for state in states]
@@ -403,60 +315,11 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
                 extra[f'{method}_checks'] = likelihood.joint_checks(control)
             variants[f'{method}/'] = (control, states)
 
-    weightings, checks = {}, {}
-    # Picture agreement, the whole-reading match and the predictive checks use a trial's environment only to skip a
-    # trial without one; every trial has the task's states, so none is skipped. The rule check writes its rules from
-    # the environment, which its readings' key steps give.
-    every_trial = [''] * len(ids)
-    if 'rule_check' in ablations:
-        environments = key_steps.trial_environments(client, ids, headers, names, CANDIDATE_ORDER, readings, indices,
-                                                    records, formats, agent, module.MOVES, module.STIMULUS, pictures,
-                                                    failures, dict(task=task))
-        extra['environments'] = [dict(id=t, environment=e) for t, e in zip(ids, environments, strict=True)]
-        checks['rule_check'] = rule_check.check_trials(client, ids, headers, environments, readings, indices,
-                                                       pictures, failures, dict(task=task))
-        weightings.update(check_weightings('rule_check', answer_counts(checks['rule_check'], names)))
-    if 'picture_agreement' in ablations:
-        checks['picture_agreement'] = picture_agreement.check_trials(client, ids, headers, stimuli, every_trial,
-                                                                     records, indices, formats, failures,
-                                                                     dict(task=task))
-        weightings.update(check_weightings('picture_agreement', answer_counts(checks['picture_agreement'], names)))
-    if 'whole_reading_match' in ablations:
-        checks['whole_reading_match'] = whole_reading_match.check_trials(client, ids, headers, stimuli, every_trial,
-                                                                         readings, indices, failures, dict(task=task))
-        weightings['whole_reading_match'] = match_weighting(checks['whole_reading_match'], names)
-    for check in structured_predictive_check.CHECKS:
-        if check in ablations:
-            checks[check] = structured_predictive_check.check_trials(
-                client, check, ids, headers, stimuli, every_trial, records, indices, formats, module.STIMULUS, failures,
-                dict(task=task))
-            weightings.update(check_weightings(check, answer_counts(checks[check], names)))
-    for check in free_text_predictive_check.CHECKS:
-        if check in ablations:
-            checks[check] = free_text_predictive_check.check_trials(
-                client, check, ids, headers, stimuli, every_trial, records, indices, formats, module.STIMULUS, failures,
-                dict(task=task))
-            weightings.update(check_weightings(check, answer_counts(checks[check], names)))
-    if 'behaviour_explanation' in ablations:
-        weightings['behaviour_explanation'] = behaviour_weighting(models)
-    if 'rule_check' in ablations:
-        for check in COMPONENT_3_CHECKS:
-            if check in ablations:
-                weightings.update(rule_check_combinations(weightings, check))
-    weighted = {}
-    for weighting, log_weights in weightings.items():
-        weighted_models = reweighted(models, log_weights)
-        variants[f'{weighting}/'] = (weighted_models, states)
-        weighted[weighting] = dict(weights=mixture_weights(weighted_models, log_weights))
-
-    grids, values = {}, {}
+    grids = {}
     fitted = 'fitted_gamma' in ablations
     for prefix_name, (variant_models, variant_states) in variants.items():
-        variant_values = trial_values(variant_models, costs, ids) if value_rows else None
-        if value_rows:
-            values[prefix_name.rstrip('/') or ROW] = variant_values
-        grids.update(predict(variant_models, variant_states, variant_values, ids, coverage, convert, selections,
-                             rating_choices, prefix_name, GAMMAS if fitted else (REFERENCE_GAMMA,), failures))
+        grids.update(predict(variant_models, variant_states, None, ids, coverage, convert, selections, None,
+                             prefix_name, GAMMAS if fitted else (REFERENCE_GAMMA,), failures))
     for selection, predictions in grids.items():
         key = f'format_choice/{selection}/{ROW}'
         ratings[key] = predictions[REFERENCE_GAMMA]
@@ -469,12 +332,7 @@ def run(task, candidates, client, *, trial_ids=None, output_dir=None, ratings_fi
                ('ratings', dict(ids=ids, main=MAIN_ROW, likelihood=likelihood_method, ratings=ratings))]
     if fitted:
         outputs.append(('sharpness', sharpness))
-    if value_rows:
-        outputs.append(('value', values))
     outputs.extend(extra.items())
-    outputs.extend(checks.items())
-    if weighted:
-        outputs.append(('reading_weights', weighted))
     for key, value in outputs:
         save(out / f'{key}.json', value)
     aligned = {k: [row or dict.fromkeys(tags) for row in rows] for k, rows in ratings.items()}
@@ -545,8 +403,6 @@ def main():
     if not hasattr(TASKS[args.task].representation, "AGENT"):
         parser.error(f"{args.task} names no agent whose mental state the model infers")
     client = VLMClient(run=args.run)
-    folder = ROOT / args.output_dir if args.output_dir else run_folder(args.task, client.model_id) / output_name(args.likelihood)
-    print(client.settings.banner(trial_folder(folder, args.trials)), flush=True)
     run(args.task, args.candidates, client, trial_ids=args.trials, output_dir=args.output_dir,
         ratings_file=args.ratings_file, ablations=args.ablations, likelihood_method=args.likelihood)
     print(client.stats, flush=True)

@@ -26,7 +26,9 @@ for task in wu1 wu2 aboody1 aboody2 baker1; do
 done
 ```
 
-[Ablations](code/bayesian-inference.md#ablations) are off by default. To add them, pass `--ablations rating_agreement` to `run_task` and `--ablations value_score rating_agreement equal_prior no_behaviour_as_prior state_scores_by_probability yes_no joint_percent_thinking verbal_levels fitted_gamma rule_check picture_agreement whole_reading_match structured_predictive_check_per_step structured_predictive_check_rolled_forward free_text_predictive_check_per_step free_text_predictive_check_rolled_forward behaviour_explanation` (any of them) to `infer_mental_states`; `state_scores_by_probability` sends states × questions × 2 requests per task, `yes_no` two requests per state and reading, `joint_percent_thinking` and `verbal_levels` one thinking request per reading (`--likelihood <method>` makes another method the main model's likelihood, written to `mental_states_<method>/`), `fitted_gamma` none; per trial, `rule_check` sends one key-step thinking request per reading plus 1 + number of readings thinking requests, `picture_agreement` one thinking request per reading, `whole_reading_match` two requests per reading (one option question in two orders), `structured_predictive_check_per_step` and `free_text_predictive_check_per_step` each two thinking requests per step and reading and `structured_predictive_check_rolled_forward` and `free_text_predictive_check_rolled_forward` each two per reading (prediction and comparison; not for the egg hunt and pirates, which refuse them), the others none. With `rule_check` on, rows combining it with each component 3 check that is on are added, without requests ([combinations](code/reading-weights.md#combinations)). The per-step checks are meant for a smaller run with `--trials` ([requests per trial](code/predictive-check.md#per-trial)). The main model uses γ = 1; `fitted_gamma` adds every row with γ fitted leave-one-trial-out over all trials.
+[Ablations](code/bayesian-inference.md#ablations) are off by default. To add them, pass `--ablations rating_agreement` to `run_task` and `--ablations equal_prior no_behaviour_as_prior state_scores_by_probability yes_no joint_percent_thinking verbal_levels fitted_gamma` (any of them) to `infer_mental_states`; `state_scores_by_probability` sends states × questions × 2 requests per task, `yes_no` two requests per state and reading, `joint_percent_thinking` and `verbal_levels` one thinking request per reading (`--likelihood <method>` makes another method the main model's likelihood, written to `mental_states_<method>/`), the others none. The main model uses γ = 1; `fitted_gamma` adds every row with γ fitted leave-one-trial-out over all trials.
+
+The [ablations of components 0–3](code/reading-weights.md) run afterwards on the saved inference: `cmd run_ablations_0_3 [task ...] --ablations value_score rating_agreement rule_check picture_agreement whole_reading_match behaviour_explanation` (any of them; default `value_score behaviour_explanation`, which send no requests). `rating_agreement` reads the choice saved by `run_task --ablations rating_agreement`; per trial, `rule_check` sends one key-step thinking request per reading plus 1 + number of readings thinking requests, `picture_agreement` one thinking request per reading and `whole_reading_match` two requests per reading (one option question in two orders); the others send none. With `rule_check` and a component 3 check run together, rows combining them are added without requests ([combinations](code/reading-weights.md#combinations)). `--pilot N` asks the checks about the first N trials of each task only and scores nothing.
 
 The fixed scene readers are a separate command and the model does not use them: `cmd read_scenes "$task"` for `wu1`, `wu2`, `aboody1`, `aboody2`, `baker1` or `baker2`.
 
@@ -47,7 +49,7 @@ The reply cache, `.cache/vlm_replies.sqlite` (`VLM_CACHE`), is local and only re
 
 | Step | What happens |
 | --- | --- |
-| Start | `read_scenes`, `run_task` and `infer_mental_states` take `--run NAME`, by default a new name from the date, time and process id (`YYYY-MM-DD-HHMMSS-<pid>`), so two commands started in the same second never share a run. At start, each prints `Run NAME. To resume it after a crash, run the same command again with --run NAME` and no settings line (model, host or output folder), and saves `run.json`, holding the name, in its output folder. `check_api` takes no `--run` and prints its settings line, `model=… host=… output=none` (model, host and output). |
+| Start | `read_scenes`, `run_task`, `infer_mental_states`, `run_ablations_0_3` and `run_ablations_4_7` take `--run NAME`, by default a new name from the date, time and process id (`YYYY-MM-DD-HHMMSS-<pid>`), so two commands started in the same second never share a run. At start, each prints `Run NAME. To resume it after a crash, run the same command again with --run NAME` and no settings line (model, host or output folder); `read_scenes`, `run_task` and `infer_mental_states` also save `run.json`, holding the name, in their output folder. `check_api` takes no `--run` and prints its settings line, `model=… thinking=… sampling=… host=… output=none`. |
 | Resume | Run the same command, task and options with `--run NAME`. Answered asks take their stored replies; the others are sent, those that failed every transport attempt included. |
 | Sent afresh | Another run name, another position, or a changed request at a position. |
 
@@ -96,18 +98,25 @@ Converted tasks live in `outputs/tasks/<task>/`. Paths below are relative to `ou
 
 | Path | Contents |
 | --- | --- |
-| `mental_states/states.json` | Per trial: its environment, the reading it came from, the names left out of it, and its states with priors and answers. |
-| `mental_states/likelihoods.json` | Per format and trial: each reading's likelihood per state (with `joint_percent` also its behaviour, alternatives, state order and faults) and posterior, and the format's posterior and P(a ∣ R). `mental_states/states.json`: the task's variables, levels, priors, state scores and order checks (a copy of `task_states.json`). |
-| `mental_states/value.json` | Per trial and format: P(a ∣ R), entry count C(R), and for each λ the value V(R), the renormalized exp(V(R)) and the best format. |
+| `mental_states/states.json` | The task's variables, levels, priors, state scores and order checks (a copy of `task_states.json`). |
+| `mental_states/likelihoods.json` | Per format and trial: each reading's likelihood per state (with `joint_percent` also its behaviour, alternatives, state order and faults) and posterior, and the format's posterior and P(a ∣ R). |
 | `mental_states/{ratings,coverage,diagnostics}.json` | Predictions in trial order (`frames/forced_choice` copied from `run_task`), unavailable formats by trial, and failure details (`failures`) with the client's transport failures by reason (`requests`). |
 | `mental_states/sharpness.json` | With `fitted_gamma` only: each `…_fitted_gamma` row's γ in trial order. |
-| `mental_states/rule_check.json` | `rule_check` ablation only. Per trial: its rules, and per format each reading's yes/no answers with v ("no") and n, or the reason it has none. |
-| `mental_states/picture_agreement.json` | `picture_agreement` ablation only. Per trial and format: each reading's claims and yes/no answers with v ("no") and n, or the reason it has none. |
-| `mental_states/whole_reading_match.json` | `whole_reading_match` ablation only. Per trial and format: each reading's P(Yes), or the reason it has none. |
-| `mental_states/structured_predictive_check_{per_step,rolled_forward}.json` | Structured predictive-check ablations only, one file each. Per trial and format: each reading's predictions, claims and yes/no answers (per step: for each step) with v ("no") and n, or the reason it has none. |
-| `mental_states/free_text_predictive_check_{per_step,rolled_forward}.json` | Free-text predictive-check ablations only, one file each. Per trial and format: each reading's descriptions and yes/no answers (per step: for each step) with v ("no") and n, or the reason it has none. |
-| `mental_states/reading_weights.json` | Reading-weight ablations only (`rule_check`, `picture_agreement`, `whole_reading_match`, `structured_predictive_check_per_step`, `structured_predictive_check_rolled_forward`, `free_text_predictive_check_per_step`, `free_text_predictive_check_rolled_forward`, `behaviour_explanation`), and the rule check's combinations. Per weighting: each reading's renormalized weight by format and trial, and the value choices as in `value.json`. |
 | `mental_states/summary.md`, `mental_states/summary.json` | Point estimates, finite trial–question counts, missing predictions and Wu outcome strata. |
+
+### Ablations of components 0–3
+
+Under `outputs/models/<model>/<task>/ablations_0_3/` ([rows and outputs](code/reading-weights.md#rows)):
+
+| Path | Contents |
+| --- | --- |
+| `<row>/ratings.json` | One ablation row: the trial IDs and one answer dict (or null) per trial. |
+| `<ablation>/` | The ablation's own outputs: `checks.json` (rule check, picture agreement, whole-reading match), `environments.json` (rule check), `reading_weights.json` (reading weights and combinations), `value.json` (value score), `choices.json` (rating agreement). |
+| `summary.md`, `summary.json` | Every row's scores, then every row's paired difference from the main model. |
+| `{metrics,references,split_half,diagnostics}.json` | Scores as for the main model, and failure details. |
+| `pilot/<ablation>/` | `--pilot` only: the checks' outputs and failures for the first N trials. |
+
+`outputs/models/<model>/ablations_0_3.md` lists every task's paired differences (`<model>-thinking/` with `VLM_THINKING=1`).
 
 ### Scoring for either runner
 
@@ -125,11 +134,13 @@ Run each module with `uv run --no-sync python -m vlmbtom.commands.<command>`. Al
 
 | Command | Options and defaults |
 | --- | --- |
-| `check_api` | No task or options beyond help, and no `--run`. Its probe reads and writes no reply cache rows. |
+| `check_api` | No task, and no `--run`. `--pictures N` sets the number of pictures in its picture check (default 2). Its checks use a throwaway reply cache in a temporary folder. |
 | `build_aboody_tasks` | Default converts both experiments. `--check-pictures` checks every converted egg picture against its scene instead. |
 | `build_baker_tasks` | Builds both tasks. Internal `--read-mat` starts the conversion worker with the data-build group. |
 | `read_scenes TASK` | Fixed scene readers, separate from the model. `wu1`, `wu2`, `aboody1`, `aboody2`, `baker1`, `baker2`. `--run NAME` names the run ([resume](#resume-a-crashed-run)). |
 | `run_task TASK` | `--run NAME` names the run. `--send-baseline-requests` sends the VLM-alone baseline and is required unless `--validity-only` or `--skip-baseline`; `--skip-baseline` does not ask the baseline. `--trials ID ...` selects known trial IDs (default all trials). `--validity-only` requires `--trials` and runs only proposals and readings. `--ablations rating_agreement` also rates the readings and saves the rating-agreement choice. |
-| `infer_mental_states TASK` | Not for `baker2`. `--candidates` takes one or more of positions, grid, scene_graph, predicates, everything (default all). `--ablations` takes one or more of value_score, rating_agreement, equal_prior, no_behaviour_as_prior, state_scores_by_probability, fitted_gamma, yes_no, joint_percent, joint_percent_thinking, verbal_levels, rule_check, picture_agreement, whole_reading_match, structured_predictive_check_per_step, structured_predictive_check_rolled_forward, free_text_predictive_check_per_step, free_text_predictive_check_rolled_forward, behaviour_explanation (default none; the four predictive checks are refused for `aboody1` and `aboody2`). `--likelihood` picks the main model's likelihood (default joint_percent; another one writes to `mental_states_<method>`). `--run NAME` names the run. `--trials ID ...` selects known trial IDs and reads the matching `run_task --trials` subset. `--output-dir` defaults to `mental_states` under the run. `--ratings-file` defaults to the run's `ratings.json`. |
+| `infer_mental_states TASK` | Not for `baker2`. `--candidates` takes one or more of positions, grid, scene_graph, predicates, everything (default all). `--ablations` takes one or more of equal_prior, no_behaviour_as_prior, state_scores_by_probability, fitted_gamma, yes_no, joint_percent, joint_percent_thinking, verbal_levels (default none). `--likelihood` picks the main model's likelihood (default joint_percent; another one writes to `mental_states_<method>`). `--run NAME` names the run. `--trials ID ...` selects known trial IDs and reads the matching `run_task --trials` subset. `--output-dir` defaults to `mental_states` under the run. `--ratings-file` defaults to the run's `ratings.json`. |
+| `run_ablations_0_3 [TASK ...]` | Tasks default to wu1, wu2, aboody1, aboody2, baker1, each with its saved main model. `--ablations` takes one or more of value_score, rating_agreement, rule_check, picture_agreement, whole_reading_match, behaviour_explanation (default value_score behaviour_explanation). `--pilot N` (rule_check, picture_agreement, whole_reading_match only) asks the first N trials of each task and scores nothing. `--run NAME` names the run. |
+| `run_ablations_4_7 [TASK ...]` | The component 4–7 ablations on the saved main model, with thinking on only (`VLM_THINKING=1`). Tasks default to wu1, wu2, aboody1, aboody2, baker1. `--ablations` takes one or more of prior, inference, states, likelihood, thinking (default prior, which sends no requests). `--pilot N` (inference, states, likelihood only) asks the first N trials of each task and scores nothing. `--run NAME` names the run. |
 
 `run_task` accepts all six task IDs.

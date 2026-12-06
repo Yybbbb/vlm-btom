@@ -2,7 +2,7 @@
 
 ## 模型如何工作 {#flowcharts}
 
-对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。[消融](bayesian-inference.zh.md#ablations)默认关闭，用于改变组件 0 组合格式的方式、以其他方式给读法加权、以其他方式读出似然，或拟合 γ。
+对每个试次，模型先得到关于主体心理状态的后验，再以该后验下的期望答案作为每个问题的预测评分。橙色粗边框的步骤由 VLM 提供，其余步骤由计算得出。[消融](bayesian-inference.zh.md#ablations)默认关闭，用于以其他方式读出似然或拟合 γ；[组件 0–3 的消融](reading-weights.zh.md)改变组件 0 组合格式的方式，或以其他方式给读法加权。
 
 ```mermaid
 flowchart TB
@@ -44,7 +44,7 @@ flowchart TB
 | 仅 VLM | 在带图片的指导语之后，对全部帧和答题图片做强迫选择；每个试次的问题与被试所见相同（餐车：按该试次的学生措辞）。由 `run_task --send-baseline-requests` 发送并存入 `ratings.json`；推断读取该文件或 `--ratings-file`。 |
 | 提案（0） | 每种格式、每个试次一次思考请求，结构修正最多三次。 |
 | 读图（1） | 每种格式、每个试次读三次（0–2），逐份校验。 |
-| 评分一致性（消融） | 仅在 `--ablations rating_agreement` 时：对每份有效读法做强迫选择评分，并保存每个试次选中的格式。 |
+| 评分一致性（消融） | 仅在 `--ablations rating_agreement` 时：对每份有效读法做强迫选择评分，并保存每个试次选中的格式，由 `run_ablations_0_3 --ablations rating_agreement` 计分（[格式选择](reading-weights.zh.md#format-choice)）。 |
 
 `vlmbtom.commands.infer_mental_states`
 
@@ -52,9 +52,16 @@ flowchart TB
 | --- | --- |
 | 状态（4–5） | 每个任务一次并存档：变量和档位、枚举状态、先验和状态分数。 |
 | 似然（6） | 每份读法一个写数请求，列出全部状态（`joint_percent`；`--likelihood` 可换成其他做法）。 |
-| 预测（7–8） | 每份读法在 γ = 1 下做贝叶斯更新，在格式内混合读法，5 种格式再等权混合；另给出每种单一格式的行。γ 的挑选、V(R) 和其他似然都是消融。 |
-| 读法权重（消融） | 仅在 `--ablations rule_check`（每个试次一次规则请求，每份读法一次检查）、`picture_agreement`（每份读法一个请求）、`whole_reading_match`（每份读法两个）、`structured_predictive_check_per_step`（每步每份读法两个）、`structured_predictive_check_rolled_forward`（每份读法两个）、`free_text_predictive_check_per_step`（每步每份读法两个）、`free_text_predictive_check_rolled_forward`（每份读法两个）或 `behaviour_explanation`（不发请求）时：用这些[读法权重](reading-weights.zh.md)重算每一行，并用规则检查与每项已开启的组件 3 检查的组合再算一遍（[组合](reading-weights.zh.md#combinations)）。 |
+| 预测（7–8） | 每份读法在 γ = 1 下做贝叶斯更新，在格式内混合读法，5 种格式再等权混合；另给出每种单一格式的行。γ 的挑选和其他似然都是消融。 |
 | 评估 | 按题和每个主范围将预测与被试均值比较，并给出覆盖率和 Wu 结果分层。 |
+
+`vlmbtom.commands.run_ablations_0_3`（[组件 0–3 的消融](reading-weights.zh.md)）
+
+| 阶段 | 内容 |
+| --- | --- |
+| 格式选择（0） | `value_score`（不发请求）或 `rating_agreement`（`run_task` 保存的选择）：以其他方式组合或选择格式（[格式选择](reading-weights.zh.md#format-choice)）。 |
+| 读法权重（2–3） | `rule_check`（每份读法一次关键步骤请求，每个试次一次规则请求，每份读法一次检查）、`picture_agreement`（每份读法一个请求）、`whole_reading_match`（每份读法两个）或 `behaviour_explanation`（不发请求）：用这些[读法权重](reading-weights.zh.md#weights)重算主模型的行，并用规则检查与同时运行的每项组件 3 检查的组合再算一遍（[组合](reading-weights.zh.md#combinations)）。 |
+| 评估 | 每一行按与主模型相同的方式评分，并给出与主模型的配对差值（[结果行与输出](reading-weights.zh.md#rows)）。 |
 
 两次运行使用同一模型。用任务标识替换 `<task>`。
 
@@ -63,7 +70,7 @@ uv run --no-sync python -m vlmbtom.commands.run_task <task> --send-baseline-requ
 uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 ```
 
-推断读取 `run_task` 运行的 `ratings.json` 和 `representation/`，结果写入 `outputs/models/<model>/<task>/mental_states/`。`--ratings-file` 仅覆盖基线评分。用 `--candidates` 限定格式。两个程序都把 `--trials` 子集单独写入 `subsets/<所选试次的哈希值>/`。推断可用 `--output-dir` 指定输出根目录。
+推断读取 `run_task` 运行的 `ratings.json` 和 `representation/`，结果写入 `outputs/models/<model>/<task>/mental_states/`。`--ratings-file` 仅覆盖基线评分。用 `--candidates` 限定格式。两个程序都把 `--trials` 子集单独写入 `subsets/<所选试次的哈希值>/`。推断可用 `--output-dir` 指定输出根目录。`run_ablations_0_3` 读取主模型的 `mental_states/`，结果写入 `<task>/ablations_0_3/`。
 
 ## VLM 输入 {#inputs}
 

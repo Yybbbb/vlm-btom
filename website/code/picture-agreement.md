@@ -1,6 +1,6 @@
 # Picture agreement (component 3)
 
-Ablation `picture_agreement` ([reading weights](reading-weights.md#weights)). Runs in `infer_mental_states` after the likelihood requests (and after the rule check when both are on). Each determined value of a reading becomes a numbered claim; after thinking, the VLM states "yes" or "no" for each claim against the trial's pictures.
+Ablation `picture_agreement` ([reading weights](reading-weights.md#weights)), run by `run_ablations_0_3` on the main model's saved readings (`src/vlmbtom/ablations_0_3/picture_agreement.py`), after the rule check when both are run. Each determined value of a reading becomes a numbered claim; after thinking, the VLM states "yes" or "no" for each claim against the trial's pictures.
 
 | Request | Input, in order | Asked for | Valid reply |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ Values are written as JSON, as in the reading's text. A reading with no claim ge
 | Setting | Value |
 | --- | --- |
 | Thinking | Budget 8,000 (`PICTURE_AGREEMENT_THINKING_BUDGET`), `max_tokens` 8,256 (budget + 256), so the reply has room for 8,256 tokens ([requests](reading-weights.md#requests)). The largest estimated reply, 267 claims (a `wu2` reading of the saved runs before 2026-12-01, scaled to all frames), is 1,882 JSON characters, about 1,000 tokens; even at one character per token the room holds 1,177 claims. A collection has no item limit. JSON reply; one correction for an invalid reply. A transport failure gets no correction. |
-| Readings checked | Every valid reading of a trial with an environment ([reading weights](reading-weights.md#weights)). |
+| Readings checked | Every valid reading of every trial ([reading weights](reading-weights.md#weights)). |
 | Requests | One per reading with a claim, each with at most one correction. Totals per task: [requests](reading-weights.md#requests). |
-| `mental_states/picture_agreement.json` | Per trial, per format: each reading's claims and answers, v and n, or the reason it has none. |
-| `diagnostics.json` | `invalid_picture_agreement`: one reading's reply invalid after its correction, or failed in transport. |
+| `ablations_0_3/picture_agreement/checks.json` | Per trial, per format: each reading's claims and answers, v and n, or the reason it has none. |
+| `ablations_0_3/diagnostics.json` | `invalid_picture_agreement`: one reading's reply invalid after its correction, or failed in transport. |

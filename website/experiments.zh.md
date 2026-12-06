@@ -26,7 +26,9 @@ for task in wu1 wu2 aboody1 aboody2 baker1; do
 done
 ```
 
-[消融](code/bayesian-inference.zh.md#ablations)默认关闭。如需加入，给 `run_task` 加 `--ablations rating_agreement`，给 `infer_mental_states` 加 `--ablations value_score rating_agreement equal_prior no_behaviour_as_prior state_scores_by_probability yes_no joint_percent_thinking verbal_levels fitted_gamma rule_check picture_agreement whole_reading_match structured_predictive_check_per_step structured_predictive_check_rolled_forward free_text_predictive_check_per_step free_text_predictive_check_rolled_forward behaviour_explanation`（可任选其中几项）；`state_scores_by_probability` 每个任务发 状态数 × 题数 × 2 个请求，`yes_no` 每个状态、每份读法发两个请求，`joint_percent_thinking` 与 `verbal_levels` 每份读法发一个思考请求（`--likelihood <做法>` 把另一种做法设为主模型的似然，结果写入 `mental_states_<做法>/`），`fitted_gamma` 不发请求；每个试次中，`rule_check` 先为每份读法发一个关键步骤思考请求，再发 1 + 读法数个思考请求，`picture_agreement` 每份读法发一个思考请求，`whole_reading_match` 每份读法发两个请求（一道选项题的两种顺序），`structured_predictive_check_per_step` 与 `free_text_predictive_check_per_step` 各自每步每份读法发两个思考请求，`structured_predictive_check_rolled_forward` 与 `free_text_predictive_check_rolled_forward` 各自每份读法发两个（预测与比较；寻蛋和海盗任务拒绝这几项），其余不发请求。开启 `rule_check` 时，另加它与每项已开启的组件 3 检查的组合结果行，不发请求（[组合](code/reading-weights.zh.md#combinations)）。逐步预测检查用于配合 `--trials` 的小规模运行（[每个试次的请求数](code/predictive-check.zh.md#per-trial)）。主模型取 γ = 1；`fitted_gamma` 为每一行另加在全部试次上逐试次留一拟合 γ 的版本。
+[消融](code/bayesian-inference.zh.md#ablations)默认关闭。如需加入，给 `run_task` 加 `--ablations rating_agreement`，给 `infer_mental_states` 加 `--ablations equal_prior no_behaviour_as_prior state_scores_by_probability yes_no joint_percent_thinking verbal_levels fitted_gamma`（可任选其中几项）；`state_scores_by_probability` 每个任务发 状态数 × 题数 × 2 个请求，`yes_no` 每个状态、每份读法发两个请求，`joint_percent_thinking` 与 `verbal_levels` 每份读法发一个思考请求（`--likelihood <做法>` 把另一种做法设为主模型的似然，结果写入 `mental_states_<做法>/`），其余不发请求。主模型取 γ = 1；`fitted_gamma` 为每一行另加在全部试次上逐试次留一拟合 γ 的版本。
+
+[组件 0–3 的消融](code/reading-weights.zh.md)随后在已保存的推断上运行：`cmd run_ablations_0_3 [task ...] --ablations value_score rating_agreement rule_check picture_agreement whole_reading_match behaviour_explanation`（可任选其中几项；默认 `value_score behaviour_explanation`，二者不发请求）。`rating_agreement` 读取 `run_task --ablations rating_agreement` 保存的选择；每个试次中，`rule_check` 先为每份读法发一个关键步骤思考请求，再发 1 + 读法数个思考请求，`picture_agreement` 每份读法发一个思考请求，`whole_reading_match` 每份读法发两个请求（一道选项题的两种顺序）；其余不发请求。`rule_check` 与某项组件 3 检查一起运行时，另加二者的组合结果行，不发请求（[组合](code/reading-weights.zh.md#combinations)）。`--pilot N` 只就每个任务的前 N 个试次发检查请求，不评分。
 
 固定读图器是单独的命令，模型不使用它们：对 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1` 或 `baker2` 运行 `cmd read_scenes "$task"`。
 
@@ -47,7 +49,7 @@ done
 
 | 步骤 | 说明 |
 | --- | --- |
-| 开始 | `read_scenes`、`run_task` 和 `infer_mental_states` 接受 `--run NAME`，默认按日期、时间和进程号新起一个名字（`YYYY-MM-DD-HHMMSS-<pid>`），因此同一秒启动的两个命令不会共用一次运行。命令开始时打印 `Run NAME. To resume it after a crash, run the same command again with --run NAME`，不打印设置行（模型、主机或输出目录），并在输出目录保存记有该名字的 `run.json`。`check_api` 不接受 `--run`，打印其设置行 `model=… host=… output=none`（模型、主机和输出）。 |
+| 开始 | `read_scenes`、`run_task`、`infer_mental_states`、`run_ablations_0_3` 和 `run_ablations_4_7` 接受 `--run NAME`，默认按日期、时间和进程号新起一个名字（`YYYY-MM-DD-HHMMSS-<pid>`），因此同一秒启动的两个命令不会共用一次运行。命令开始时打印 `Run NAME. To resume it after a crash, run the same command again with --run NAME`，不打印设置行（模型、主机或输出目录）；`read_scenes`、`run_task` 和 `infer_mental_states` 另在输出目录保存记有该名字的 `run.json`。`check_api` 不接受 `--run`，打印其设置行 `model=… thinking=… sampling=… host=… output=none`。 |
 | 续跑 | 以相同的命令、任务和选项加 `--run NAME` 再次运行。已回答的提问取已存回复；其余提问都会发送，包括所有传输尝试均失败的请求。 |
 | 重新发送 | 另一个运行名、另一个位置，或某位置上内容有变的请求。 |
 
@@ -96,18 +98,25 @@ uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --send-baseline-req
 
 | 路径 | 内容 |
 | --- | --- |
-| `mental_states/states.json` | 逐试次列出环境描述、其来源读法、从中略去的名称，以及带先验和答案的状态。 |
-| `mental_states/likelihoods.json` | 逐格式逐试次保存每份读法各状态的似然（`joint_percent` 另有行为、替代行为、状态顺序和出错记录）与后验，以及该格式的后验和 P(a ∣ R)。`mental_states/states.json`：该任务的变量、档位、先验、状态分数和顺序检查（`task_states.json` 的副本）。 |
-| `mental_states/value.json` | 逐试次逐格式记录 P(a ∣ R)、条目数 C(R)，以及每个 λ 下的价值 V(R)、重新归一化的 exp(V(R)) 和最佳格式。 |
+| `mental_states/states.json` | 该任务的变量、档位、先验、状态分数和顺序检查（`task_states.json` 的副本）。 |
+| `mental_states/likelihoods.json` | 逐格式逐试次保存每份读法各状态的似然（`joint_percent` 另有行为、替代行为、状态顺序和出错记录）与后验，以及该格式的后验和 P(a ∣ R)。 |
 | `mental_states/{ratings,coverage,diagnostics}.json` | 按试次排列的预测（`frames/forced_choice` 复制自 `run_task`）、各试次缺失的格式，以及失败细节（`failures`）与客户端按原因统计的传输失败（`requests`）。 |
 | `mental_states/sharpness.json` | 仅在 `fitted_gamma` 时：按试次列出每个 `…_fitted_gamma` 行拟合的 γ。 |
-| `mental_states/rule_check.json` | 仅 `rule_check` 消融。逐试次记录规则，并按格式列出每份读法的 yes/no 回答及 v（“no”的个数）和 n，或没有回答的原因。 |
-| `mental_states/picture_agreement.json` | 仅 `picture_agreement` 消融。逐试次按格式列出每份读法的断言和 yes/no 回答及 v（“no”的个数）和 n，或没有回答的原因。 |
-| `mental_states/whole_reading_match.json` | 仅 `whole_reading_match` 消融。逐试次按格式列出每份读法的 P(Yes)，或没有结果的原因。 |
-| `mental_states/structured_predictive_check_{per_step,rolled_forward}.json` | 仅结构化预测检查消融，各一个文件。逐试次按格式列出每份读法的预测、断言和 yes/no 回答（逐步模式按步列出）及 v（“no”的个数）和 n，或没有结果的原因。 |
-| `mental_states/free_text_predictive_check_{per_step,rolled_forward}.json` | 仅自由文本预测检查消融，各一个文件。逐试次按格式列出每份读法的描述和 yes/no 回答（逐步模式按步列出）及 v（“no”的个数）和 n，或没有结果的原因。 |
-| `mental_states/reading_weights.json` | 仅读法权重消融（`rule_check`、`picture_agreement`、`whole_reading_match`、`structured_predictive_check_per_step`、`structured_predictive_check_rolled_forward`、`free_text_predictive_check_per_step`、`free_text_predictive_check_rolled_forward`、`behaviour_explanation`）及规则检查的组合。逐权重方案按格式和试次列出每份读法重新归一化后的权重，以及与 `value.json` 相同的价值选择。 |
 | `mental_states/summary.md`, `mental_states/summary.json` | 点估计、有限试次–问题对数、缺失预测及 Wu 结局分层。 |
+
+### 组件 0–3 的消融
+
+位于 `outputs/models/<model>/<task>/ablations_0_3/`（[结果行与输出](code/reading-weights.zh.md#rows)）：
+
+| 路径 | 内容 |
+| --- | --- |
+| `<row>/ratings.json` | 一个消融结果行：试次 ID 以及逐试次一个答案字典（或 null）。 |
+| `<ablation>/` | 该消融自身的输出：`checks.json`（规则检查、图像一致性、整份读法匹配）、`environments.json`（规则检查）、`reading_weights.json`（读法权重及组合）、`value.json`（价值分数）、`choices.json`（评分一致性）。 |
+| `summary.md`、`summary.json` | 每一行的评分，以及每一行与主模型的配对差值。 |
+| `{metrics,references,split_half,diagnostics}.json` | 与主模型相同的评分，以及失败细节。 |
+| `pilot/<ablation>/` | 仅 `--pilot`：前 N 个试次的检查输出与失败记录。 |
+
+`outputs/models/<model>/ablations_0_3.md` 列出每个任务的配对差值（`VLM_THINKING=1` 时为 `<model>-thinking/`）。
 
 ### 两种评分流程共用的评估程序
 
@@ -125,11 +134,13 @@ uv run --no-sync python -m vlmbtom.commands.run_task aboody2 --send-baseline-req
 
 | 命令 | 选项和默认值 |
 | --- | --- |
-| `check_api` | 无需任务名，仅支持帮助选项，不接受 `--run`。其探测请求不读写回复缓存记录。 |
+| `check_api` | 无需任务名，不接受 `--run`。`--pictures N` 设定图片检查中的图片数（默认 2）。各项检查使用临时目录中的一次性回复缓存。 |
 | `build_aboody_tasks` | 默认转换两个实验；指定 `--check-pictures` 时改为将已转换的每张蛋场图片与其场景核对。 |
 | `build_baker_tasks` | 构建两个任务。内部选项 `--read-mat` 在 data-build 依赖环境内执行转换。 |
 | `read_scenes TASK` | 固定读图器，与模型无关。可用 `wu1`、`wu2`、`aboody1`、`aboody2`、`baker1`、`baker2`。`--run NAME` 指定运行名（见[续跑](#resume-a-crashed-run)）。 |
 | `run_task TASK` | `--run NAME` 指定运行名。`--send-baseline-requests` 发送仅 VLM 基线请求，未加 `--validity-only` 或 `--skip-baseline` 时必须给出；`--skip-baseline` 不问基线。`--trials ID ...` 选取已知试次，默认全部试次。`--validity-only` 要求 `--trials`，仅运行提案与读图。`--ablations rating_agreement` 另对读法评分并保存评分一致性选择。 |
-| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 value_score、rating_agreement、equal_prior、no_behaviour_as_prior、state_scores_by_probability、fitted_gamma、yes_no、joint_percent、joint_percent_thinking、verbal_levels、rule_check、picture_agreement、whole_reading_match、structured_predictive_check_per_step、structured_predictive_check_rolled_forward、free_text_predictive_check_per_step、free_text_predictive_check_rolled_forward、behaviour_explanation 中一项或多项，默认不传（`aboody1` 和 `aboody2` 拒绝四项预测检查）。`--likelihood` 选主模型的似然（默认 joint_percent；选其他做法时写入 `mental_states_<做法>`）。`--run NAME` 指定运行名。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
+| `infer_mental_states TASK` | 不适用于 `baker2`。`--candidates` 可传 positions、grid、scene_graph、predicates、everything 中一项或多项，默认全部。`--ablations` 可传 equal_prior、no_behaviour_as_prior、state_scores_by_probability、fitted_gamma、yes_no、joint_percent、joint_percent_thinking、verbal_levels 中一项或多项，默认不传。`--likelihood` 选主模型的似然（默认 joint_percent；选其他做法时写入 `mental_states_<做法>`）。`--run NAME` 指定运行名。`--trials ID ...` 限定已知试次，并读取对应的 `run_task --trials` 子集。`--output-dir` 默认为运行目录下的 `mental_states`。`--ratings-file` 默认读取该运行的 `ratings.json`。 |
+| `run_ablations_0_3 [TASK ...]` | 任务默认为 wu1、wu2、aboody1、aboody2、baker1，各用其已保存的主模型。`--ablations` 可传 value_score、rating_agreement、rule_check、picture_agreement、whole_reading_match、behaviour_explanation 中一项或多项（默认 value_score behaviour_explanation）。`--pilot N`（仅 rule_check、picture_agreement、whole_reading_match）只问每个任务的前 N 个试次，不评分。`--run NAME` 指定运行名。 |
+| `run_ablations_4_7 [TASK ...]` | 在已保存的主模型上做组件 4–7 的消融，只在开思考（`VLM_THINKING=1`）时运行。任务默认为 wu1、wu2、aboody1、aboody2、baker1。`--ablations` 可传 prior、inference、states、likelihood、thinking 中一项或多项（默认 prior，不发请求）。`--pilot N`（仅 inference、states、likelihood）只问各任务前 N 个试次，不计分。`--run NAME` 指定运行名。 |
 
 `run_task` 接受全部六个任务名。

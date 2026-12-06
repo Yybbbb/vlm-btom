@@ -9,10 +9,10 @@ reading whose claims the pictures do not show is only down-weighted (reweighting
 """
 import json
 
-from ..representation.format_choice.comparison import valid_item
-from ..representation.format_choice.proposer import SEQUENCES
-from ..vlm.client import join, ordered_map
-from .bayesian import thinking_json
+from vlmbtom.readouts.bayesian import thinking_json
+from vlmbtom.representation.format_choice.comparison import valid_item
+from vlmbtom.representation.format_choice.proposer import SEQUENCES
+from vlmbtom.vlm.client import join, ordered_map
 
 # Thinking tokens for each reading's picture-agreement reply.
 PICTURE_AGREEMENT_THINKING_BUDGET = 8000

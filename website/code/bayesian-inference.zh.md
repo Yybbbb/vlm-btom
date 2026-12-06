@@ -39,22 +39,18 @@ uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 | `all_formats_mixed/bayesian` | **主模型**：5 种格式等权，γ = 1（不用任何真人数据）。`summary.md` 首行，标为 main model；`ratings.json` 的 `main` 字段给出其名称，`likelihood` 字段给出所用似然。 |
 | `<row>_fitted_gamma` | 仅消融 `fitted_gamma`：同一行，γ 留一拟合。 |
 | `<format>/bayesian` | 单一格式的后验（对照：单张表）。 |
-| `<ablation>/<row>`、`<weighting>/<row>` | 仅消融：以对照或其他读法权重重算的上述每一行。 |
+| `<ablation>/<row>` | 仅消融：以对照重算的上述每一行。 |
 
-缺失的部分记入 `diagnostics.json` 并留空，不作填补：`missing_likelihood`（某状态没有答案）、`zero_likelihood`、`dropped_reading`、`zero_distribution_mass`；读法权重检查另加 `no_environment`（仅规则检查）、`no_rules`、`invalid_rule_check`、`invalid_picture_agreement`、`invalid_whole_reading_match` 和四项预测检查的 `invalid_…`。`mental_states/summary.md` 对每一行按题和每个主范围给出 n、Pearson r、平均绝对误差、R²（= r²，区间取重抽 r 的平方）及无预测的试次数；`constant` 行显示为 Random (constant)（[评分](scoring.zh.md)）。Wu 另按红色玩家失败与成功分别报告 r。
+缺失的部分记入 `diagnostics.json` 并留空，不作填补：`missing_likelihood`（某状态没有答案）、`zero_likelihood`、`dropped_reading`、`zero_distribution_mass`。`mental_states/summary.md` 对每一行按题和每个主范围给出 n、Pearson r、平均绝对误差、R²（= r²，区间取重抽 r 的平方）及无预测的试次数；`constant` 行显示为 Random (constant)（[评分](scoring.zh.md)）。Wu 另按红色玩家失败与成功分别报告 r。
 
 ## 消融 {#ablations}
 
-每项消融默认关闭，用 `--ablations` 按名称开启；结果行与模型的行并列。
+每项消融默认关闭，用 `--ablations` 按名称开启；结果行与模型的行并列。组件 0–3 的消融（价值分数、评分一致性选择和读法权重）由 `run_ablations_0_3` 在本命令已保存的推断上运行（[组件 0–3 的消融](reading-weights.zh.md)）。
 
 | `--ablations` | 新增结果行 | 规则与请求 |
 | --- | --- | --- |
-| `value_score` | `value_weighted_lambda_<λ>/…`、`best_by_value_lambda_<λ>/…` | 组件 0 的价值分数 V(R) = log P(a ∣ R) − λ · C(R)，λ ∈ {0, 0.01, 0.03, 0.1, 0.3, 1}；P(a ∣ R) 为该格式各读法 Σₘ P(m) P(a ∣ m, z) 的平均，C(R) 为条目数。λ = 0 的加权行即“按先验 × 似然的总和给表加权”的对照。似然没有在各种可能的行为之间归一化，这个总和在表之间不可比，所以只作对照。不发请求。 |
-| `rating_agreement` | `chosen_by_rating_agreement/…` | 先 `run_task --ablations rating_agreement`。[评分一致性选择](format-choice.zh.md#rating-agreement)：每个试次选一种格式。 |
 | `equal_prior` | `equal_prior/<row>` | 状态、分数和似然不变，先验换成均匀分布。不发请求。 |
 | `no_behaviour_as_prior` | `no_behaviour_as_prior/<row>` | 主似然判为看不出行为的读法（`joint_percent` 的 `shows_behaviour` 为 false）不再排除，改为各状态似然相同，后验 = 先验。用来看排除这些读法带来多少好处。不发请求。 |
 | `state_scores_by_probability` | `state_scores_by_probability/<row>` | 状态分数的对照：每个状态、每道题一道选项题（指导语文字、状态和题目；高端与低端标签，两种顺序），分数 = 最低分 + (最高分 − 最低分) × P(高端)。每个任务 状态数 × 题数 × 2 个请求。有答案缺失时不出这些行。 |
 | `fitted_gamma` | 每一行另加 `<row>_fitted_gamma`；`sharpness.json` | γ ∈ {1, 2, 4, 8, 16}：对每个试次，取在其余全部试次上平均拟合最好的 γ（每道题为 1 − 平均绝对误差 ÷ 量表跨度，分布题按概率；平局取较小的 γ）。不发请求。改为按 r 挑 γ 是待办。 |
 | `yes_no`、`joint_percent_thinking`、`verbal_levels`（主似然不是 `joint_percent` 时另有 `joint_percent`） | `<likelihood>/<row>` | 似然的消融：除主似然以外的任一种，用其重算每一行，不改变其他组件。`yes_no` 每个状态、每份读法 2 个请求；`joint_percent_thinking` 每份读法一次思考请求（预算 3,000）；`verbal_levels` 是原版本的做法：每份读法一次思考请求（预算 3,000），列出全部状态，每个状态给五级口头等级之一（very unlikely 0.05 … very likely 0.95）。 |
-| `rule_check` | 每一行另加 `rule_check_by_count_eps_<ε>/<row>` 与 `rule_check_by_share_eps_<ε>/<row>` | [规则检查](rule-check.zh.md)，组件 2。规则由该试次的环境写出：此时先为每份读法发一次关键步骤思考请求（预算 3,000），取每个试次第一份关键步骤有效的读法，按 `situation.environment` 写出主体行动前的环境。 |
-| `picture_agreement`、`whole_reading_match`、四项预测检查、`behaviour_explanation` | 每一行另加 `<weighting>/<row>` | 见[读法权重](reading-weights.zh.md)。整份读法匹配即文档中的“读法权重：VLM 自检”对照。这些检查不再依赖环境，每个试次都检查。 |

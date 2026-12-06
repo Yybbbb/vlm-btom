@@ -2,7 +2,7 @@
 
 ## How the model works {#flowcharts}
 
-For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, change how component 0 combines the formats, weight the readings otherwise, read the likelihood otherwise, or fit γ.
+For each trial the model predicts every question's rating as the expected answer under a posterior over the agent's mental states. Steps with a thick orange border are supplied by the VLM; the other steps are computed. [Ablations](bayesian-inference.md#ablations), off by default, read the likelihood otherwise or fit γ; the [ablations of components 0–3](reading-weights.md) change how component 0 combines the formats or weight the readings otherwise.
 
 ```mermaid
 flowchart TB
@@ -44,7 +44,7 @@ flowchart TB
 | VLM alone | Forced choice on every frame and the question picture, after the instructions with their pictures; each trial's questions as participants saw them (food trucks: worded for the trial's student). Sent by `run_task --send-baseline-requests` and saved in `ratings.json`; inference reads that file or `--ratings-file`. |
 | Propose (0) | One thinking request per format and trial, with structural correction up to three attempts. |
 | Read (1) | Three readings per format and trial (0–2), each validated. |
-| Rating agreement (ablation) | Only with `--ablations rating_agreement`: rate every valid reading by forced choice and save each trial's chosen format. |
+| Rating agreement (ablation) | Only with `--ablations rating_agreement`: rate every valid reading by forced choice and save each trial's chosen format, which `run_ablations_0_3 --ablations rating_agreement` scores ([format choice](reading-weights.md#format-choice)). |
 
 `vlmbtom.commands.infer_mental_states`
 
@@ -52,9 +52,16 @@ flowchart TB
 | --- | --- |
 | States (4–5) | Once per task, archived: variables and levels, enumerated states, priors and state scores. |
 | Likelihood (6) | One written request per reading listing every state (`joint_percent`; `--likelihood` picks another method). |
-| Predict (7–8) | Bayes per reading at γ = 1, readings mixed within a format, the five formats mixed with equal weights; one row per single format as well. Choosing γ, V(R) and the other likelihoods are ablations. |
-| Reading weights (ablations) | Only with `--ablations rule_check` (one rules request per trial, one check per reading), `picture_agreement` (one request per reading), `whole_reading_match` (two per reading), `structured_predictive_check_per_step` (two per step and reading), `structured_predictive_check_rolled_forward` (two per reading), `free_text_predictive_check_per_step` (two per step and reading), `free_text_predictive_check_rolled_forward` (two per reading) or `behaviour_explanation` (no request): every row again with those [reading weights](reading-weights.md), and with the rule check combined with each component 3 check that is on ([combinations](reading-weights.md#combinations)). |
+| Predict (7–8) | Bayes per reading at γ = 1, readings mixed within a format, the five formats mixed with equal weights; one row per single format as well. Choosing γ and the other likelihoods are ablations. |
 | Evaluate | Compare predictions with participant means per question and per headline scope, with coverage and Wu outcome strata. |
+
+`vlmbtom.commands.run_ablations_0_3` ([ablations of components 0–3](reading-weights.md))
+
+| Stage | What happens |
+| --- | --- |
+| Format choice (0) | `value_score` (no request) or `rating_agreement` (the choices `run_task` saved): the formats combined or chosen otherwise ([format choice](reading-weights.md#format-choice)). |
+| Reading weights (2–3) | `rule_check` (one key-step request per reading, one rules request per trial, one check per reading), `picture_agreement` (one request per reading), `whole_reading_match` (two per reading) or `behaviour_explanation` (no request): the main model's row with those [reading weights](reading-weights.md#weights), and with the rule check combined with each component 3 check run with it ([combinations](reading-weights.md#combinations)). |
+| Evaluate | Score every row as the main model is, with its paired difference from the main model ([rows and outputs](reading-weights.md#rows)). |
 
 Use the same model for both runs. Replace `<task>` with the task ID.
 
@@ -63,7 +70,7 @@ uv run --no-sync python -m vlmbtom.commands.run_task <task> --send-baseline-requ
 uv run --no-sync python -m vlmbtom.commands.infer_mental_states <task>
 ```
 
-Inference reads `ratings.json` and `representation/` of the `run_task` run and writes to `outputs/models/<model>/<task>/mental_states/`. `--ratings-file` overrides only the baseline ratings. Use `--candidates` to limit formats. Both runners isolate `--trials` results under `subsets/<selection hash>/`. Inference uses `--output-dir` as its destination root when supplied.
+Inference reads `ratings.json` and `representation/` of the `run_task` run and writes to `outputs/models/<model>/<task>/mental_states/`. `--ratings-file` overrides only the baseline ratings. Use `--candidates` to limit formats. Both runners isolate `--trials` results under `subsets/<selection hash>/`. Inference uses `--output-dir` as its destination root when supplied. `run_ablations_0_3` reads the main model's `mental_states/` and writes to `<task>/ablations_0_3/`.
 
 ## VLM inputs {#inputs}
 

@@ -6,8 +6,8 @@ rule is answered for every step from picture t to picture t + 1; with one pictur
 a stated "yes" (the rule is followed) or "no" (broken). A reading that breaks rules is only down-weighted
 (reweighting), never read again.
 """
-from ..vlm.client import join, ordered_map
-from .bayesian import thinking_json
+from vlmbtom.readouts.bayesian import thinking_json
+from vlmbtom.vlm.client import join, ordered_map
 
 # Thinking tokens for the rules reply and for each reading's check reply.
 RULE_CHECK_THINKING_BUDGET = 8000

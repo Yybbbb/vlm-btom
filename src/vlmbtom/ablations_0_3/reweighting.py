@@ -1,7 +1,7 @@
 """Reading weights of the ablations of components 2-3, replacing the model's equal weights offline.
 
-A check whose answers are stated yes/no (the rule check, picture agreement, the structured and the free-text
-predictive checks) gives a reading n answers, v of them "no". Its weight is epsilon ** v by count, or
+A check whose answers are stated yes/no (the rule check, picture agreement) gives a reading n answers, v of them
+"no". Its weight is epsilon ** v by count, or
 epsilon ** (v / n) by share (1 when n = 0), at every epsilon in EPSILONS. The whole-reading match gives a reading its
 P(Yes); behaviour weighting its P(a | z), the marginal likelihood at gamma = 1. With the rule check and a component 3
 check both on, their combination weights a reading by the product of its two weights (rule_check_combinations). A
@@ -12,8 +12,8 @@ can still get weight 0.0, too small to represent.
 """
 import math
 
-from ..inference import normalize
-from .likelihood import mixed
+from vlmbtom.inference import normalize
+from vlmbtom.readouts.likelihood import mixed
 
 EPSILONS = (0.5, 0.1, 0.01)
 COUNTINGS = ("by_count", "by_share")

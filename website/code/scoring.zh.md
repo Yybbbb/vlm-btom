@@ -16,13 +16,19 @@
 | `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | 依据试次环境提出状态与先验；校验思考回复，可纠正一次（未指定时回复空间为预算 + 256）；按格式做贝叶斯更新；求期望答案。 |
 | `mental_states.py` | `prepare`, `probability_scores` | 每个任务一次的组件 4–5 和状态分数（变量和档位、枚举状态、读选项概率的先验、三次平均的状态分数、顺序检查），并存档；状态分数的对照。 |
 | `likelihood.py` | `rate`, `rate_verbal`, `mixed` | 组件 6：每个状态、每份读法的 P(Yes)；五级等级对照；返回按读法权重混合的后验与 P(a ∣ R)。 |
+
+[组件 0–3 的消融](reading-weights.zh.md)位于 `src/vlmbtom/ablations_0_3/`。
+
+| 模块 | 入口 | 输入 → 输出 |
+| --- | --- | --- |
 | `key_steps.py` | `trial_environments` | 规则检查所用的环境，取自各读法的关键步骤（仅 `rule_check`）。 |
 | `rule_check.py` | `check_trials` | [规则检查](rule-check.zh.md)消融（组件 2）：每个试次的规则、每份读法的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `picture_agreement.py` | `claims`, `check_trials` | [图像一致性](picture-agreement.zh.md)消融（组件 3）：每份读法的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `whole_reading_match.py` | `check_trials` | [整份读法匹配](whole-reading-match.zh.md)消融（A/B 检查）：每份读法与图片相符的 P(Yes)。 |
-| `structured_predictive_check.py` | `entry_roles`, `described_state`, `prediction_prompt`, `run_trials`, `check_trials` | [结构化预测检查](predictive-check.zh.md#structured)消融（组件 3），逐步与整体前推：每份读法的预测、由此得到的断言、对照图片的 yes/no 回答，以及每份读法的 v 和 n。条目角色、状态文字和两种模式的调度与自由文本检查共用。 |
-| `free_text_predictive_check.py` | `prediction_prompt`, `comparison_prompt`, `check_trials` | [自由文本预测检查](predictive-check.zh.md#free-text)消融（组件 3），逐步与整体前推：每份读法对后续图片的描述、对照图片的 yes/no 回答，以及每份读法的 v 和 n。 |
 | `reweighting.py` | `answer_counts`, `check_weightings`, `match_weighting`, `behaviour_weighting`, `rule_check_combinations`, `reweighted` | 读法权重消融：权重 ε^v、ε^(v/n)、P(Yes) 或 P(a ∣ z)，以及规则检查与某项组件 3 检查的组合权重，在格式内重新归一化；再用这些权重重新混合各格式的模型。 |
+| `format_choice.py` | `value_score`, `rating_agreement` | 组件 0 的消融：按 V(R) 加权或选择格式，或取评分一致性所选的格式（[格式选择](reading-weights.zh.md#format-choice)）。 |
+| `reading_weights.py` | `run_check`, `weighted_rows`, `behaviour_explanation`, `combinations` | 组件 2–3 的消融：就主模型的读法发出某项检查，把结果变为各加权方式，并用每种加权方式重算主模型的行（[权重](reading-weights.zh.md#weights)）。 |
+| `report.py` | `write`, `write_overview` | 每一行按与主模型相同的方式评分，并给出与主模型的配对差值；写出 `summary.md`、`summary.json` 和总览 `ablations_0_3.md`（[结果行与输出](reading-weights.zh.md#rows)）。 |
 
 输入缺失、传输失败或选项字母不在前五个对数概率中时，答案缺失（null），记入诊断并不参与评分。
 

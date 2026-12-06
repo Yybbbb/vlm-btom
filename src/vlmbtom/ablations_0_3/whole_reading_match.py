@@ -6,7 +6,7 @@ QUESTION with the options Yes and No in OPTION_ROTATIONS cyclic orders. It is re
 (forced_choice.rate): the letter probabilities normalized within each order and averaged over the orders. P(Yes) is
 the reading's weight; a letter missing from the top log-probabilities leaves the reading without a result.
 """
-from ..vlm.client import OPTION_ROTATIONS, TransportFailure, join, ordered_map
+from vlmbtom.vlm.client import OPTION_ROTATIONS, TransportFailure, join, ordered_map
 
 QUESTION = "Does the description match the pictures?"
 OPTIONS = ("Yes", "No")

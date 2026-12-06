@@ -16,13 +16,19 @@ Run `python -m vlmbtom.commands.infer_mental_states <task>` on the saved format 
 | `bayesian.py` | `prepare_in_situation`, `thinking_json`, `format_posteriors`, `posterior_answers` | Propose a trial's states and priors from its environment; validate a thinking reply with one correction (reply room budget + 256 unless given); Bayes per format; expected answers. |
 | `mental_states.py` | `prepare`, `probability_scores` | Components 4–5 and the state scores once per task (variables and levels, enumerated states, priors from option probabilities, state scores over three runs, order checks), archived; the state scores' control. |
 | `likelihood.py` | `rate`, `rate_verbal`, `mixed` | Component 6: P(Yes) per state and reading; the five-level control; posteriors and P(a ∣ R), the readings mixed by their weights. |
+
+The [ablations of components 0–3](reading-weights.md) are in `src/vlmbtom/ablations_0_3/`.
+
+| Module | Entry points | Inputs → outputs |
+| --- | --- | --- |
 | `key_steps.py` | `trial_environments` | The rule check's environment, from each reading's key steps (only with `rule_check`). |
 | `rule_check.py` | `check_trials` | [Rule-check](rule-check.md) ablation (component 2): each trial's rules, each reading's yes/no answers, and v and n per reading. |
 | `picture_agreement.py` | `claims`, `check_trials` | [Picture-agreement](picture-agreement.md) ablation (component 3): each reading's claims, its yes/no answers against the pictures, and v and n per reading. |
 | `whole_reading_match.py` | `check_trials` | [Whole-reading match](whole-reading-match.md) ablation (the A/B check): each reading's P(Yes) that it matches the pictures. |
-| `structured_predictive_check.py` | `entry_roles`, `described_state`, `prediction_prompt`, `run_trials`, `check_trials` | [Structured predictive-check](predictive-check.md#structured) ablations (component 3), per step and rolled forward: each reading's predictions, their claims, the yes/no answers against the pictures, and v and n per reading. The entry roles, the state text and the scheduling of both modes are shared with the free-text check. |
-| `free_text_predictive_check.py` | `prediction_prompt`, `comparison_prompt`, `check_trials` | [Free-text predictive-check](predictive-check.md#free-text) ablations (component 3), per step and rolled forward: each reading's descriptions of later pictures, the yes/no answers against the pictures, and v and n per reading. |
 | `reweighting.py` | `answer_counts`, `check_weightings`, `match_weighting`, `behaviour_weighting`, `rule_check_combinations`, `reweighted` | Reading-weight ablations: weights ε^v or ε^(v/n), P(Yes) or P(a ∣ z), and the rule check's combined with a component 3 check's, renormalized within a format; the formats' models mixed again with them. |
+| `format_choice.py` | `value_score`, `rating_agreement` | Component 0's ablations: the formats weighted or chosen by V(R), or the format of the rating-agreement choice ([format choice](reading-weights.md#format-choice)). |
+| `reading_weights.py` | `run_check`, `weighted_rows`, `behaviour_explanation`, `combinations` | Components 2–3's ablations: ask a check about the main model's readings, turn its results into weightings and recompute the main model's row with each ([weights](reading-weights.md#weights)). |
+| `report.py` | `write`, `write_overview` | Score every row as the main model is, with its paired difference from the main model; `summary.md`, `summary.json` and the overview `ablations_0_3.md` ([rows and outputs](reading-weights.md#rows)). |
 
 A missing input, a transport failure or an option letter outside the top log probabilities leaves the answer missing (null); it is counted in the diagnostics and left out of scoring.
 

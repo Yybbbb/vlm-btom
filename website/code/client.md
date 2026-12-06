@@ -50,16 +50,19 @@ The reply cache only resumes a crashed run. It never answers another run or anot
 | `format_reading` | `run_task` | task, format, trial, reading 0–2, attempt 1–2 |
 | `reading_rating` | `run_task`, rating-agreement ablation | task, format, trial, reading 0–2, question, option_order |
 | `baseline_rating` | `run_task` | task, trial, input, question, option_order |
-| `states` | `infer_mental_states` | task, trial, attempt |
-| `key_steps` | `infer_mental_states` | task, trial, format, reading, attempt |
-| `key_step_likelihood` | `infer_mental_states` | task, trial, format, reading, state, key_step, option_order |
-| `rule_check` | `infer_mental_states` | task, trial, request `rules`, attempt; or task, trial, format, reading, request `answers`, attempt |
-| `picture_agreement` | `infer_mental_states` | task, trial, format, reading, attempt |
-| `whole_reading_match` | `infer_mental_states` | task, trial, format, reading, option_order |
-| The check's name (four predictive checks) | `infer_mental_states` | task, trial, format, reading, step (per step), request `prediction` or `comparison`, attempt |
-| `likelihood_by_elimination` | `infer_mental_states` | task, trial, format, reading, state, key_step, order, round, option_order 0 |
-| `likelihood_by_move_kind` | `infer_mental_states` | task, trial, format, reading, state, key_step, request `kind` or `move`, option_order |
-| `likelihood_by_yes_no` | `infer_mental_states` | task, trial, format, reading, state, key_step, move, option_order |
+| `variables` | `infer_mental_states` | task, attempt |
+| `prior` | `infer_mental_states`; `run_ablations_4_7` (states) | task, variable, repeat 0–2, attempt; in `run_ablations_4_7` also ablation |
+| `state_scores` | `infer_mental_states`; `run_ablations_4_7` (states) | task, repeat 0–2, attempt; in `run_ablations_4_7` also ablation |
+| `probability_score` | `infer_mental_states` (`state_scores_by_probability`) | task, state, question, option_order |
+| `joint_likelihood` | `infer_mental_states`; `run_ablations_4_7` (states, likelihood) | task, likelihood, trial, format, reading, attempt; in `run_ablations_4_7` task, ablation, trial, format and reading (states) or sample 0–14 (likelihood), attempt |
+| `yes_no_likelihood` | `infer_mental_states` (`yes_no`) | task, likelihood, trial, format, reading, state, option_order |
+| `verbal_likelihood` | `infer_mental_states` (`verbal_levels`) | task, likelihood, trial, format, reading, attempt |
+| `vlm_posterior` | `run_ablations_4_7` (inference) | task, trial, format, reading, attempt |
+| `key_steps` | `run_ablations_0_3` | task, trial, format, reading, attempt |
+| `rule_check` | `run_ablations_0_3` | task, trial, request `rules`, attempt; or task, trial, format, reading, request `answers`, attempt |
+| `picture_agreement` | `run_ablations_0_3` | task, trial, format, reading, attempt |
+| `whole_reading_match` | `run_ablations_0_3` | task, trial, format, reading, option_order |
+| `check_api` | `check_api` | check, and for the thinking check thinking `true` or `false` |
 | `object_label`, `eating` | `read_scenes baker1` | task, trial, object (from 1) or start and end, option_order |
 | `path_reading` | `read_scenes baker2` | task, trial, reading 0–4 |
 | `object_label`, `arrow_choice` | `read_scenes aboody1` | task, trial, object (`object_label` only, from 1), option_order |
@@ -68,12 +71,13 @@ The reply cache only resumes a crashed run. It never answers another run or anot
 
 | Index | Meaning |
 | --- | --- |
-| `reading` (`run_task`, `infer_mental_states`) | The reading's own index in `run_task`, 0–2, dropped readings counted. `infer_mental_states` asks only about valid readings and keeps that index; it saves the same index as `reading_index` in failure records, `source.reading` in `states.json` and `reading` in `dropped_reading` records. |
-| `attempt` | From 1 in `format_reading`, as the saved `selected_attempt`; from 0 in every other stage. |
-| `state`, `key_step` (`key_step_likelihood`, the likelihood designs) | The state's place in the trial's list of states and the key step's place among the reading's steps in picture order, both from 0; the likelihood designs use 6c's meanings. |
-| `order`, `round` (`likelihood_by_elimination`) | `order`: the cyclic order of the step's moves, 0 or 1, as `option_order` in `key_step_likelihood`. `round`: from 1; round 1 lists every move offered. Each round is one request listing the moves left in that order, so its `option_order` is 0. |
-| `move` (`likelihood_by_yes_no`) | The offered move asked about, by name; `option_order` 0 lists Yes first, 1 No first. |
-| Per-reading lists in the outputs | In `likelihoods.json` (the model's and each design's), the check files (`rule_check.json` and the others) and `reading_weights.json`, the lists per reading follow valid-reading order and name no index. `representation/format_choice/<format>.json` maps them to the `run_task` index: the valid readings are its readings with a record, in list order, and a reading's place in that list is its index. |
+| `reading` (`run_task`, `infer_mental_states`, `run_ablations_0_3`) | The reading's own index in `run_task`, 0–2, dropped readings counted. `infer_mental_states` and `run_ablations_0_3` ask only about valid readings and keep that index; both save the same index as `reading_index` in failure records, and `infer_mental_states` also as `reading` in `dropped_reading` records. |
+| `attempt` | From 1 in `format_reading` (as the saved `selected_attempt`), `variables`, `prior`, `state_scores`, `joint_likelihood` and `vlm_posterior`; from 0 in every other stage. |
+| `likelihood` | The component 6 method that asked: the main likelihood or a likelihood control. |
+| `repeat` (`prior`, `state_scores`) | The run, 0–2; each run is its own position and so has its own seed. |
+| `variable`, `state`, `question` | The variable's name; the state's place in the task's list of states, from 0; the question's tag. |
+| `ablation`, `sample` (`run_ablations_4_7`) | `ablation`: the ablation's row, `original_states` or `original_model_vlm_likelihood`. `sample`: the truth reading's sample, 0–14, which also shuffles the order of the states. |
+| Per-reading lists in the outputs | In `likelihoods.json` (and each likelihood control's file), the check files (`ablations_0_3/<check>/checks.json`) and `ablations_0_3/<ablation>/reading_weights.json`, the lists per reading follow valid-reading order and name no index. `representation/format_choice/<format>.json` maps them to the `run_task` index: the valid readings are its readings with a record, in list order, and a reading's place in that list is its index. |
 
 `ordered_map` runs independent calls side by side up to the client's concurrency limit and returns results in input order.
 
@@ -102,4 +106,5 @@ Transport attempts send the same request, `TRANSPORT_ATTEMPTS` (3) in all, whate
 | --- | --- |
 | `run_task` | The request count, the token totals without `live_tokens` and `transport_failures`, under `requests` in `diagnostics.json`. |
 | `infer_mental_states` | `transport_failures` under `requests` in `mental_states/diagnostics.json`, beside the failure records under `failures`. |
+| `run_ablations_0_3` | None apart from the failure records in `ablations_0_3/diagnostics.json`: a rules, check or picture-agreement request or a whole-reading question that failed in transport is that check's failure (`no_rules`, `invalid_…`); a failed key-step request shows only when its trial is left without an environment (`no_environment`). The counts by reason are printed at the end. |
 | `read_scenes` | None: it stops at the first transport failure and does not write `reading/diagnostics.json`. Resume it with the same `--run`. |

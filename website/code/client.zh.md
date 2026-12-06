@@ -50,16 +50,19 @@
 | `format_reading` | `run_task` | task、format、trial、reading 0–2、attempt 1–2 |
 | `reading_rating` | `run_task`，评分一致性消融 | task、format、trial、reading 0–2、question、option_order |
 | `baseline_rating` | `run_task` | task、trial、input、question、option_order |
-| `states` | `infer_mental_states` | task、trial、attempt |
-| `key_steps` | `infer_mental_states` | task、trial、format、reading、attempt |
-| `key_step_likelihood` | `infer_mental_states` | task、trial、format、reading、state、key_step、option_order |
-| `rule_check` | `infer_mental_states` | task、trial、request `rules`、attempt；或 task、trial、format、reading、request `answers`、attempt |
-| `picture_agreement` | `infer_mental_states` | task、trial、format、reading、attempt |
-| `whole_reading_match` | `infer_mental_states` | task、trial、format、reading、option_order |
-| 检查名（四项预测检查） | `infer_mental_states` | task、trial、format、reading、step（逐步检查）、request `prediction` 或 `comparison`、attempt |
-| `likelihood_by_elimination` | `infer_mental_states` | task、trial、format、reading、state、key_step、order、round、option_order 0 |
-| `likelihood_by_move_kind` | `infer_mental_states` | task、trial、format、reading、state、key_step、request `kind` 或 `move`、option_order |
-| `likelihood_by_yes_no` | `infer_mental_states` | task、trial、format、reading、state、key_step、move、option_order |
+| `variables` | `infer_mental_states` | task、attempt |
+| `prior` | `infer_mental_states`；`run_ablations_4_7`（states） | task、variable、repeat 0–2、attempt；`run_ablations_4_7` 中另有 ablation |
+| `state_scores` | `infer_mental_states`；`run_ablations_4_7`（states） | task、repeat 0–2、attempt；`run_ablations_4_7` 中另有 ablation |
+| `probability_score` | `infer_mental_states`（`state_scores_by_probability`） | task、state、question、option_order |
+| `joint_likelihood` | `infer_mental_states`；`run_ablations_4_7`（states、likelihood） | task、likelihood、trial、format、reading、attempt；`run_ablations_4_7` 中为 task、ablation、trial，以及 format 与 reading（states）或 sample 0–14（likelihood），再加 attempt |
+| `yes_no_likelihood` | `infer_mental_states`（`yes_no`） | task、likelihood、trial、format、reading、state、option_order |
+| `verbal_likelihood` | `infer_mental_states`（`verbal_levels`） | task、likelihood、trial、format、reading、attempt |
+| `vlm_posterior` | `run_ablations_4_7`（inference） | task、trial、format、reading、attempt |
+| `key_steps` | `run_ablations_0_3` | task、trial、format、reading、attempt |
+| `rule_check` | `run_ablations_0_3` | task、trial、request `rules`、attempt；或 task、trial、format、reading、request `answers`、attempt |
+| `picture_agreement` | `run_ablations_0_3` | task、trial、format、reading、attempt |
+| `whole_reading_match` | `run_ablations_0_3` | task、trial、format、reading、option_order |
+| `check_api` | `check_api` | check；思考检查另有 thinking `true` 或 `false` |
 | `object_label`、`eating` | `read_scenes baker1` | task、trial、object（从 1 起）或 start 与 end、option_order |
 | `path_reading` | `read_scenes baker2` | task、trial、reading 0–4 |
 | `object_label`、`arrow_choice` | `read_scenes aboody1` | task、trial、object（仅 `object_label`，从 1 起）、option_order |
@@ -68,12 +71,13 @@
 
 | 索引 | 含义 |
 | --- | --- |
-| `reading`（`run_task`、`infer_mental_states`） | 该读法在 `run_task` 中自身的序号，0–2，被丢弃的读法也计入。`infer_mental_states` 只就有效读法提问，但沿用这一序号；它保存的失败记录中的 `reading_index`、`states.json` 中的 `source.reading` 以及 `dropped_reading` 记录中的 `reading` 都是同一序号。 |
-| `attempt` | `format_reading` 从 1 起计，与保存的 `selected_attempt` 一致；其余阶段从 0 起计。 |
-| `state`、`key_step`（`key_step_likelihood`、似然设计） | 状态在该试次状态列表中的序号，以及关键步骤在该读法按图片顺序排列的步骤中的序号，均从 0 起计；似然设计沿用 6c 的含义。 |
-| `order`、`round`（`likelihood_by_elimination`） | `order`：该步可选动作的循环顺序，0 或 1，与 `key_step_likelihood` 中的 `option_order` 相同。`round`：从 1 起计；第 1 轮列出全部可选动作。每一轮是一个请求，按该顺序列出剩余动作，因此其 `option_order` 为 0。 |
-| `move`（`likelihood_by_yes_no`） | 所问的可选动作，以名称表示；`option_order` 为 0 时 Yes 在前，为 1 时 No 在前。 |
-| 输出中的逐读法列表 | `likelihoods.json`（模型的及各设计的）、检查文件（`rule_check.json` 等）和 `reading_weights.json` 中，逐读法的列表按有效读法的顺序排列，不注明序号。`representation/format_choice/<format>.json` 将它们对应到 `run_task` 序号：有效读法即其中带记录的读法，按列表顺序排列，读法在该列表中的位置就是其序号。 |
+| `reading`（`run_task`、`infer_mental_states`、`run_ablations_0_3`） | 该读法在 `run_task` 中自身的序号，0–2，被丢弃的读法也计入。`infer_mental_states` 和 `run_ablations_0_3` 只就有效读法提问，但沿用这一序号；两者保存的失败记录中的 `reading_index`，以及 `infer_mental_states` 的 `dropped_reading` 记录中的 `reading`，都是同一序号。 |
+| `attempt` | `format_reading`（与保存的 `selected_attempt` 一致）、`variables`、`prior`、`state_scores`、`joint_likelihood` 和 `vlm_posterior` 从 1 起计；其余阶段从 0 起计。 |
+| `likelihood` | 发出请求的组件 6 做法：主似然或某个似然对照。 |
+| `repeat`（`prior`、`state_scores`） | 第几次运行，0–2；每次运行各有自己的位置，因而各有自己的种子。 |
+| `variable`、`state`、`question` | 变量名；状态在该任务状态列表中的序号，从 0 起计；题目的标签。 |
+| `ablation`、`sample`（`run_ablations_4_7`） | `ablation`：该消融的结果行，`original_states` 或 `original_model_vlm_likelihood`。`sample`：真值读法的第几次采样，0–14，同时决定状态的排列顺序。 |
+| 输出中的逐读法列表 | `likelihoods.json`（及各似然对照的文件）、检查文件（`ablations_0_3/<check>/checks.json`）和 `ablations_0_3/<ablation>/reading_weights.json` 中，逐读法的列表按有效读法的顺序排列，不注明序号。`representation/format_choice/<format>.json` 将它们对应到 `run_task` 序号：有效读法即其中带记录的读法，按列表顺序排列，读法在该列表中的位置就是其序号。 |
 
 `ordered_map` 在客户端的并发上限内同时处理独立请求，按输入顺序返回结果。
 
@@ -102,4 +106,5 @@
 | --- | --- |
 | `run_task` | 在 `diagnostics.json` 的 `requests` 中保存请求数、不含 `live_tokens` 的 token 总量以及 `transport_failures`。 |
 | `infer_mental_states` | 在 `mental_states/diagnostics.json` 的 `requests` 中保存 `transport_failures`，失败记录在 `failures` 中。 |
+| `run_ablations_0_3` | 只记在 `ablations_0_3/diagnostics.json` 的失败记录中：传输失败的规则请求、检查请求、图像一致性请求或整份读法匹配问题记为该检查的失败（`no_rules`、`invalid_…`）；关键步骤请求传输失败，只有在其试次因此没有环境时才体现（`no_environment`）。按原因的计数在运行结束时打印。 |
 | `read_scenes` | 不保存：遇到第一次传输失败即停止，不写入 `reading/diagnostics.json`。以相同的 `--run` 续跑。 |
