@@ -190,13 +190,19 @@ the map, {SCALE}(height + 1) pixels tall, a white campus inside a black border h
 Fields:
 - size: [width, height], the campus's numbers of columns and rows.
 - buildings: every building (a solid black rectangle) as its bottom-left cell (origin, [x, y]) and its width and \
-height in cells (size, [w, h]).
+height in cells (size, [w, h]). A building the reading gives by corners or an extent in pixels or fractions is \
+converted as one region, not corner by corner: it holds each cell whose centre lies inside that rectangle (across a \
+side too thin to hold a centre, the cells its middle line runs through). A building whose ends the reading does not \
+give covers no cell of the student's path: it stops one cell short of where the path crosses its rows.
 - parking_spots: the cells of the {PARKING_SPOTS} parking spots (yellow squares).
 - trucks: one entry for each cuisine, {", ".join(CUISINES[:-1])} and {CUISINES[-1]} (the trucks marked \
 {", ".join(c[0] for c in CUISINES[:-1])} and {CUISINES[-1][0]}): its cell, a parking spot, or null when that truck is \
 not on the campus.
 - path: the student's cell in every picture, one per picture, in order (he may stay in a cell); the question picture \
-is not one of the pictures.
+is not one of the pictures. From one picture to the next he stays or moves to a cell that shares an edge with his \
+cell, never into a building. His positions are converted as one walk, not position by position: each goes to the cell \
+it lies in, a position on the edge between two cells to the one that keeps every move a single step, and a route the \
+reading gives as moves or turning points is walked one cell per picture, staying at its end.
 - eating: whether the student is drawn eating (puffed cheeks) in the last picture.
 Null is a value only in a truck's cell, where it means the truck is not on the campus; anywhere else null means \
 blank."""
