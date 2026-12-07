@@ -229,7 +229,10 @@ lines y and y + 1. (The lines measured in this trial's picture are given below.)
 
 Fields:
 - width, height: the grid's numbers of columns and rows (the grid is square).
-- land: every island cell except the beach.
+- land: every island cell except the beach. The island (land and beach together) is one piece whose cells join edge \
+to edge, and the beach has sea next to it. An island the reading lists as cells of a grid of another size is converted \
+as one region, not cell by cell: land is each cell of the picture's 21 by 21 grid whose centre lies inside a listed \
+cell. A beach cell the reading lists among the island cells is left out of land.
 - beach: the light-coloured beach cell on the island's edge, the only place the pirates can land.
 - ship: the cell of the pirate ship (marked with a star).
 - map: the cell of the map (the green square).
