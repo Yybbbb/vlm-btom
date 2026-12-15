@@ -6,7 +6,8 @@ This script only connects: it imports scripts/qwen4max.py first (Qwen4-Max from 
 
 Usage (from the repository root):
     python3 scripts/qwen4max_baseline.py show [task ...]        # print each task's first prompt; sends nothing
-    python3 scripts/qwen4max_baseline.py task TASK [--trials ID ...]   # one task (a subset writes under subsets/)
+    python3 scripts/qwen4max_baseline.py task TASK [--run NAME] [--trials ID ...]
+                                       # one task (a subset writes under subsets/); --run NAME resumes that run
     python3 scripts/qwen4max_baseline.py run                   # every task in turn, retried, then report
     python3 scripts/qwen4max_baseline.py report                # compare with the main model
 BASELINE_CONCURRENCY (default 4) is the number of requests in flight.

@@ -68,8 +68,10 @@ def run_one(task):
     """Read the task's pilot trials, then infer their mental states; each step tried up to ATTEMPTS times."""
     log = LOGS / f"qwen4max_pilot_{task}.log"
     concurrency = int(os.environ.get("PILOT_CONCURRENCY", 4))
-    steps = [("run_task", task, "--skip-baseline", "--trials", *TRIALS[task]),
-             ("infer_mental_states", task, "--trials", *TRIALS[task])]
+    batch = os.environ.get("RUN") or f"qwen4max-pilot-{time.strftime('%Y-%m-%d-%H%M%S')}"
+    # a retry resumes its step's run, so the reply cache answers what the failed try finished
+    steps = [("run_task", task, "--skip-baseline", "--run", f"{batch}-{task}-readings", "--trials", *TRIALS[task]),
+             ("infer_mental_states", task, "--run", f"{batch}-{task}-inference", "--trials", *TRIALS[task])]
     for step in steps:
         for attempt in range(1, ATTEMPTS + 1):
             if wrapper(*step, log=log, concurrency=concurrency) == 0:

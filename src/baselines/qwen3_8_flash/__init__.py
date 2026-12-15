@@ -24,6 +24,10 @@ Settings (settings.CELLS):
   model's own turn after that reasoning (a partial assistant message "<think>reasoning</think>") for one token, and the
   letters are read there. When neither letter is among the top 5, step 1 is sampled again with another seed.
 
+Every request is asked in a named run at a position (stage baseline/written: trial, run, seed, attempt; stage
+baseline/letters: trial, item, order, seed, step), as the package's client requires; a run's name is saved in its
+results folder (run.json).
+
 Results go to outputs/baselines/qwen3.8-flash/<cell>/<task>/ (pilot trials under pilot/, the concurrency test under
 bench/), scored by the package (vlmbtom.evaluation.scoring.score); report.py compares the settings with the flash main
 models. The connection (key, endpoint, reply cache, concurrency) is set by the entry script scripts/flash_baseline.py.

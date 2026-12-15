@@ -29,6 +29,7 @@ import time
 
 import numpy as np
 
+from vlmbtom.commands import new_run_name, start_run
 from vlmbtom.commands.run_task import TASKS, instruction_header
 from vlmbtom.evaluation.scoring import score, summarize
 from vlmbtom.readouts.inputs import stimulus
@@ -38,7 +39,7 @@ from vlmbtom.config import OUTPUT_ROOT, ROOT
 from vlmbtom.vlm.client import Picture, TransportFailure, VLMClient, join, ordered_map
 
 from ..common import ANSWER, MAIN, NAMES, QUESTIONS, REFUSED, TASK_ORDER, check, layout, load, readable, say, \
-    trial_questions
+    take_run, trial_questions
 
 FOLDER = "baseline_written"
 SERIES = "frames/written_thinking"
@@ -54,13 +55,14 @@ def request(prefix, shown, text):
     return join(prefix, shown.parts, shown.caption + QUESTIONS.format(items=text) + ANSWER)
 
 
-def ask(client, prompt, order, scales, seed):
-    """Return the validated answers (None when every attempt fails) and the faults met. Transport failures and
-    refusals propagate."""
+def ask(client, prompt, order, scales, seed, position):
+    """Return the validated answers (None when every attempt fails) and the faults met. Each ask is at position plus
+    its attempt. Transport failures and refusals propagate."""
     current, faults = prompt, []
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            return check(client.json(current, seed=seed, max_tokens=ANSWER_TOKENS), order, scales), faults
+            reply = client.json(current, position=dict(position, attempt=attempt), seed=seed, max_tokens=ANSWER_TOKENS)
+            return check(reply, order, scales), faults
         except (KeyError, TypeError, ValueError) as error:
             faults.append(str(error))
             current = join(prompt, CORRECTION.format(attempt=attempt, error=error))
@@ -116,18 +118,22 @@ def show(tasks):
         print(f"{task}: {len(data['trials'])} trials x {RUNS} runs = {len(data['trials']) * RUNS} requests\n")
 
 
-def run_one(task, trial_ids=None):
+def run_one(task, trial_ids=None, run=None):
+    """Run the baseline on one task as the run named run (a new name by default; an earlier run's name resumes it)."""
     config, data, build = prepare(task, trial_ids)
     trials = data["trials"]
-    client = VLMClient()
     out = trial_folder(run_folder(task) / FOLDER, trial_ids)
+    run = run or new_run_name()
+    start_run(out, run)
+    client = VLMClient(run=run)
     start = time.monotonic()
 
     def job(item):
         index, rotation = item
         prompt, order, scales, _, _ = build(trials[index], rotation)
+        position = dict(stage="baseline/written", trial=str(trials[index]["id"]), run=rotation)
         try:
-            answers, faults = ask(client, prompt, order, scales, seed=rotation)
+            answers, faults = ask(client, prompt, order, scales, seed=rotation, position=position)
             error = None if answers else f"no valid reply after {ATTEMPTS} attempts"
         except TransportFailure as failure:
             answers, faults, error = None, [], f"transport failure: {failure}"
@@ -164,19 +170,22 @@ def run_one(task, trial_ids=None):
 
 
 def run_all(script):
-    """Run every task in turn through the entry script (a subprocess each), retried; then the report."""
+    """Run every task in turn through the entry script (a subprocess each), retried under the task's run name so a
+    retry resumes it; then the report."""
     LOGS.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PYTHONUNBUFFERED="1")
+    batch = new_run_name()
     for task in TASK_ORDER:
         log = LOGS / f"qwen4max_baseline_{task}.log"
-        say(f"{task} start (concurrency {env['VLM_CONCURRENCY']})")
+        run = f"{batch}-{task}"
+        say(f"{task} start (run {run}, concurrency {env['VLM_CONCURRENCY']})")
         for attempt in range(1, TASK_ATTEMPTS + 1):
             begin = log.stat().st_size if log.exists() else 0
             with open(log, "a") as out:
-                out.write(f"\n[{time.strftime('%m-%d %H:%M:%S')}] $ qwen4max_baseline.py task {task}\n")
+                out.write(f"\n[{time.strftime('%m-%d %H:%M:%S')}] $ qwen4max_baseline.py task {task} --run {run}\n")
                 out.flush()
-                status = subprocess.run([sys.executable, str(script), "task", task], cwd=ROOT, env=env, stdout=out,
-                                        stderr=subprocess.STDOUT).returncode
+                status = subprocess.run([sys.executable, str(script), "task", task, "--run", run], cwd=ROOT, env=env,
+                                        stdout=out, stderr=subprocess.STDOUT).returncode
             if status == 0:
                 say(f"{task} done")
                 break
@@ -258,8 +267,9 @@ def main(args, script, usage):
     if args[:1] == ["show"]:
         show(args[1:])
     elif args[:1] == ["task"] and len(args) >= 2 and args[1] in TASK_ORDER:
-        ids = args[args.index("--trials") + 1:] if "--trials" in args else None
-        run_one(args[1], ids)
+        rest, run = take_run(args[2:])
+        ids = rest[rest.index("--trials") + 1:] if "--trials" in rest else None
+        run_one(args[1], ids, run)
     elif args == ["run"]:
         run_all(script)
     elif args == ["report"]:

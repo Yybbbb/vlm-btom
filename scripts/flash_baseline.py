@@ -5,15 +5,17 @@ This script only connects, before the package is imported:
 - the key and endpoint come from the project's .env (VLM_API_KEY: a Bailian pay-as-you-go key, the one the flash main
   model uses);
 - model qwen3.8-flash, thinking set per setting, images at VLM_IMAGE_MIN_TOKENS 1024;
-- replies are cached in .cache/flash_baseline.sqlite (the connection check in .cache/flash_baseline_check.sqlite), so a
-  request already answered is never sent again;
+- replies are cached in .cache/flash_baseline.sqlite (the connection check in .cache/flash_baseline_check.sqlite). As
+  everywhere in the package, the cache answers only a resumed run: `task` runs as --run NAME (default a new name), and
+  `pilot` and `run` retry a failed step under the step's run name, so a retry sends only what the failed try did not
+  finish;
 - FLASH_CONCURRENCY (default 16) requests in flight.
 
 Usage (from the repository root):
     python3 scripts/flash_baseline.py show [task ...]        # print the prompts and request counts; sends nothing
     python3 scripts/flash_baseline.py check                  # a few tiny live requests (< 0.01 yuan)
     python3 scripts/flash_baseline.py pilot                  # 2 trials of every task in every setting, then the estimate
-    python3 scripts/flash_baseline.py task CELL TASK [--trials ID ...]
+    python3 scripts/flash_baseline.py task CELL TASK [--run NAME] [--trials ID ...]
     python3 scripts/flash_baseline.py run [CELL ...]         # every task of the settings (default all four), retried;
                                                              # then the report
     python3 scripts/flash_baseline.py report                 # compare the settings with the flash main models

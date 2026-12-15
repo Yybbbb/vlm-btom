@@ -31,21 +31,24 @@ def letter_weights(reply):
     return weights, missing, top
 
 
-def read_letters(client, prompt, thinking):
-    """Return the letter weights of prompt, with thinking read in two steps, and what the read used."""
+def read_letters(client, prompt, thinking, position):
+    """Return the letter weights of prompt, with thinking read in two steps, and what the read used. Each ask is at
+    position plus its seed and step (reasoning, letter)."""
     messages = [{"role": "system", "content": LETTER_ONLY}, {"role": "user", "content": message_content(prompt)}]
     record = {}
     for seed in range(THOUGHT_SEEDS if thinking else 1):
         asked = messages
         if thinking:
-            first = client.chat(messages, enable_thinking=True, max_tokens=THOUGHT_ANSWER_TOKENS, seed=seed)
+            first = client.chat(messages, position=dict(position, seed=seed, step="reasoning"), enable_thinking=True,
+                                max_tokens=THOUGHT_ANSWER_TOKENS, seed=seed)
             message = first["choices"][0]["message"]
             reasoning = (message.get("reasoning_content") or "").strip()
             record = dict(seed=seed, thought_reply=(message.get("content") or "").strip()[:40],
                           reasoning_tokens=((first.get("usage") or {}).get("completion_tokens_details") or {})
                           .get("reasoning_tokens"), finish=first["choices"][0].get("finish_reason"))
             asked = messages + [{"role": "assistant", "content": f"<think>\n{reasoning}\n</think>\n\n", "partial": True}]
-        reply = client.chat(asked, enable_thinking=False, max_tokens=1, logprobs=True, top_logprobs=TOP_LOGPROBS)
+        reply = client.chat(asked, position=dict(position, seed=seed, step="letter"), enable_thinking=False,
+                            max_tokens=1, logprobs=True, top_logprobs=TOP_LOGPROBS)
         weights, missing, top = letter_weights(reply)
         if len(missing) < len(LETTERS):
             break
@@ -64,8 +67,10 @@ def run_logits(client, config, data, prefix, thinking):
         tag, question, high, low, _ = plans[index][2][k]
         options = [low, high] if flip else [high, low]
         prompt = letter_request(prefix, shown_for(config, trials[index]), question, options)
+        position = dict(stage="baseline/letters", trial=str(trials[index]["id"]), item=tag,
+                        order="low first" if flip else "high first")
         try:
-            weights, record = read_letters(client, prompt, thinking)
+            weights, record = read_letters(client, prompt, thinking, position)
         except (TransportFailure, ValueError) as error:
             return dict(tag=tag, order="low first" if flip else "high first", p_high=None, error=str(error))
         p_high = weights[options.index(high)] / sum(weights) if sum(weights) > 0 else 0.5

@@ -7,13 +7,14 @@ import subprocess
 import sys
 import time
 
+from vlmbtom.commands import new_run_name, start_run
 from vlmbtom.commands.run_task import TASKS
 from vlmbtom.config import ROOT, load_settings
 from vlmbtom.evaluation.scoring import score
 from vlmbtom.results import save, save_text
 from vlmbtom.vlm.client import LETTER_ONLY, Picture, VLMClient, join
 
-from ..common import REFUSED, TASK_ORDER, readable, say, trial_questions
+from ..common import REFUSED, TASK_ORDER, readable, say, take_run, trial_questions
 from .logits import ORDERS, read_letters, run_logits
 from .questions import LETTER_ENDING, binary_items, letter_request, pilot_ids, prepare, shown_for, written_request
 from .report import report
@@ -25,11 +26,11 @@ RETRY_DELAY_S = 120
 
 
 # ---- one setting on one task ---------------------------------------------------------------------------------------
-def client_for(cell, cache=None):
+def client_for(cell, run, cache=None):
     settings = load_settings()._replace(thinking=cell.thinking)
     if cache:
         settings = settings._replace(cache_path=cache)
-    return VLMClient(settings=settings)
+    return VLMClient(settings=settings, run=run)
 
 
 def out_folder(cell, task, kind):
@@ -47,20 +48,22 @@ def usage_of(client):
                 http_seconds=round(stats.seconds, 1), rate_limit_retries=stats.rate_limit_retries)
 
 
-def run_one(cell_name, task, trial_ids=None, kind=None):
-    """Run one setting on one task (kind "full", or "pilot" / "bench" on trial_ids); return the number of trials with
-    a missing answer."""
+def run_one(cell_name, task, trial_ids=None, kind=None, run=None):
+    """Run one setting on one task (kind "full", or "pilot" / "bench" on trial_ids) as the run named run (a new name
+    by default; an earlier run's name resumes it); return the number of trials with a missing answer."""
     kind = kind or ("pilot" if trial_ids is not None else "full")
     cell = CELLS[cell_name]
     config, data, prefix = prepare(task, trial_ids)
-    client = client_for(cell)
+    out = out_folder(cell, task, kind)
+    run = run or new_run_name()
+    start_run(out, run)
+    client = client_for(cell, run)
     start = time.monotonic()
     if cell.written:
         records, rows, failures, example = run_written(client, config, data, prefix)
     else:
         records, rows, failures, example = run_logits(client, config, data, prefix, cell.thinking)
     trials = data["trials"]
-    out = out_folder(cell, task, kind)
     series = f"frames/{cell.name}"
     save(out / "records.json", records)
     save(out / "ratings.json", dict(note="Ratings on the participant response scale; a distribution group is "
@@ -129,20 +132,24 @@ def check_live(check_cache):
         if not ok:
             failed.append(name)
 
-    plain = client_for(CELLS["written_nothink"], check_cache)
-    reply = plain.text("What is two plus two? Reply with the number only.", max_tokens=8)
+    run = f"check-{new_run_name()}"
+    plain = client_for(CELLS["written_nothink"], run, check_cache)
+    reply = plain.text("What is two plus two? Reply with the number only.", position=dict(stage="check/text"),
+                       max_tokens=8)
     result("text", "4" in reply, repr(reply))
     for cell in (CELLS["logits_nothink"], CELLS["logits_think"]):
-        client = client_for(cell, check_cache)
+        client = client_for(cell, run, check_cache)
         probabilities = []
         for options in (["Blue", "Red"], ["Red", "Blue"]):
             prompt = join(Picture(picture, "Frame 0"), "\n\nWhat colour is the picture labelled Frame 0?"
                           + LETTER_ENDING.format(listing=f"A. {options[0]}\nB. {options[1]}"))
-            weights, record = read_letters(client, prompt, cell.thinking)
+            position = dict(stage="check/letters", cell=cell.name, options="/".join(options))
+            weights, record = read_letters(client, prompt, cell.thinking, position)
             probabilities.append(weights[options.index("Blue")] / sum(weights))
         result(cell.name, min(probabilities) > 0.9, f"P(blue) {probabilities[0]:.4f} / {probabilities[1]:.4f}; {record}")
-    thinking = client_for(CELLS["written_think"], check_cache)
-    reply = thinking.json('Return the JSON object {"answer": n} where n is two plus two.', max_tokens=64)
+    thinking = client_for(CELLS["written_think"], run, check_cache)
+    reply = thinking.json('Return the JSON object {"answer": n} where n is two plus two.',
+                          position=dict(stage="check/json"), max_tokens=64)
     result("json with thinking", reply.get("answer") == 4, f"{reply}; {thinking.stats.reasoning_tokens} reasoning tokens")
     print("all checks ok" if not failed else "FAILED: " + ", ".join(failed), flush=True)
     return 1 if failed else 0
@@ -163,13 +170,17 @@ def subprocess_step(script, args, log):
 
 
 def run_steps(script, steps):
-    """Run (cell, task, extra args) steps in turn, each retried TASK_ATTEMPTS times; stop on a refused key."""
+    """Run (cell, task, extra args) steps in turn, each retried TASK_ATTEMPTS times under one run name, so a retry
+    resumes the step (the reply cache answers what the failed try finished); stop on a refused key."""
     LOGS.mkdir(parents=True, exist_ok=True)
+    batch = new_run_name()
     for cell, task, extra in steps:
         log = LOGS / f"{cell}_{task}{'_pilot' if extra else ''}.log"
-        say(f"{CELLS[cell].label} {task}{' (pilot)' if extra else ''} start (concurrency {os.environ['VLM_CONCURRENCY']})")
+        run = f"{batch}-{cell}-{task}{'-pilot' if extra else ''}"
+        say(f"{CELLS[cell].label} {task}{' (pilot)' if extra else ''} start (run {run}, concurrency "
+            f"{os.environ['VLM_CONCURRENCY']})")
         for attempt in range(1, TASK_ATTEMPTS + 1):
-            status, output = subprocess_step(script, ["task", cell, task, *extra], log)
+            status, output = subprocess_step(script, ["task", cell, task, "--run", run, *extra], log)
             if status == 0:
                 say(f"{CELLS[cell].label} {task} done: {output.strip().splitlines()[-1] if output.strip() else ''}")
                 break
@@ -219,7 +230,7 @@ def estimate():
                          f"（{tokens['reasoning_tokens'] / 1e6:.2f}） | {money:.1f} | {minutes:.0f} |")
     pilot_cost = sum(cost(row["live"]) for row in rows if row.get("kind", "pilot" if row["subset"] else "full") == "pilot")
     lines.append(f"\n全量外推：约 ¥{total_cost:.0f}，并发 {concurrency} 下约 {total_minutes / 60:.1f} 小时"
-                 f"（试跑已花 ¥{pilot_cost:.2f}，这些请求全量时直接复用）。")
+                 f"（试跑已花 ¥{pilot_cost:.2f}；全量是另一个 run，试跑的试次会重新请求）。")
     text = "\n".join(lines) + "\n"
     save_text(RESULTS / "pilot" / "estimate.md", "# 按试跑外推的全量用量\n\n" + text)
     print(text, end="")
@@ -240,16 +251,18 @@ def bench_ids():
 
 
 def bench(script):
-    """Run the Baker logits settings on fresh trials at each level of BENCH_LEVELS, once each, and tabulate throughput,
-    latency and rate-limit retries. The replies are the full run's own requests, so the full run reuses them."""
+    """Run the Baker logits settings on fresh trials at each level of BENCH_LEVELS, once each (each its own run), and
+    tabulate throughput, latency and rate-limit retries."""
     LOGS.mkdir(parents=True, exist_ok=True)
     statuses = {}
+    batch = new_run_name()
     for level, ids in zip(BENCH_LEVELS, bench_ids()):
         for cell in BENCH_CELLS:
             log = LOGS / f"bench_c{level}_{cell}.log"
             say(f"concurrency {level}: {CELLS[cell].label} {BENCH_TASK}, {len(ids)} trials")
             os.environ["FLASH_CONCURRENCY"] = str(level)
-            status, output = subprocess_step(script, ["task", cell, BENCH_TASK, "--bench", "--trials", *ids], log)
+            status, output = subprocess_step(script, ["task", cell, BENCH_TASK, "--bench", "--run",
+                                                      f"{batch}-bench-c{level}-{cell}", "--trials", *ids], log)
             statuses[(level, cell)] = status
             last = output.strip().splitlines()[-1] if output.strip() else ""
             say(f"concurrency {level}: {CELLS[cell].label} {'done' if status == 0 else f'FAILED (exit {status})'}: {last[:300]}")
@@ -304,9 +317,11 @@ def main(args, script, check_cache, usage):
     elif args == ["estimate"]:
         estimate()
     elif args[:1] == ["task"] and len(args) >= 3 and args[1] in CELLS and args[2] in TASK_ORDER:
-        rest = [a for a in args if a != "--bench"]
+        rest, run = take_run(args[3:])
+        kind = "bench" if "--bench" in rest else None
+        rest = [a for a in rest if a != "--bench"]
         ids = rest[rest.index("--trials") + 1:] if "--trials" in rest else None
-        raise SystemExit(2 if run_one(args[1], args[2], ids, "bench" if "--bench" in args else None) else 0)
+        raise SystemExit(2 if run_one(args[1], args[2], ids, kind, run) else 0)
     elif args == ["bench"]:
         bench(script)
     elif args == ["bench-table"]:

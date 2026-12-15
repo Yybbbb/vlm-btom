@@ -3,10 +3,12 @@ does for qwen3.8-flash: run_task --skip-baseline, then infer_mental_states with 
 fitted_gamma and no_behaviour_as_prior.
 
 The tasks run one after another, so FULL_CONCURRENCY (default 4) is the number of requests in flight at any time.
-A failed step is tried again (the reply cache keeps every finished
-request) up to ATTEMPTS times, RETRY_DELAY_S apart; an authentication refusal (HTTP 401 or 403) stops the run.
+A failed step is tried again under the step's run name
+(<RUN>-<task>-readings, <RUN>-<task>-inference), so the reply cache answers the requests the failed try finished, up
+to ATTEMPTS times, RETRY_DELAY_S apart; an authentication refusal (HTTP 401 or 403) stops the run. RUN names the
+batch (default qwen4max-<date and time>); give an interrupted batch's RUN again to resume it.
 
-Usage (from the repository root):  python3 scripts/qwen4max_full.py
+Usage (from the repository root):  python3 scripts/qwen4max_full.py   (RUN=<name> to resume a batch)
 Logs: outputs/logs/qwen4max_full.log and outputs/logs/qwen4max_full_<task>.log; results under
 outputs/models/qwen4-max-thinking/<task>/.
 """
@@ -50,11 +52,14 @@ def main():
     failed = [name for name in NEEDED_CHECKS if f"ok     {name}:" not in output]
     if failed:
         raise SystemExit(f"Connection check failed ({', '.join(failed)}); see outputs/logs/qwen4max_full_check.log")
-    say(f"connection ok; concurrency {os.environ.get('FULL_CONCURRENCY', '4')}; tasks {', '.join(TASKS)}")
+    batch = os.environ.get("RUN") or f"qwen4max-{time.strftime('%Y-%m-%d-%H%M%S')}"
+    say(f"connection ok; batch {batch} (to resume it, run again with RUN={batch}); "
+        f"concurrency {os.environ.get('FULL_CONCURRENCY', '4')}; tasks {', '.join(TASKS)}")
     for task in TASKS:
         log = LOGS / f"qwen4max_full_{task}.log"
-        for step in (("run_task", task, "--skip-baseline"),
-                     ("infer_mental_states", task, "--ablations", "fitted_gamma", "no_behaviour_as_prior")):
+        for step in (("run_task", task, "--skip-baseline", "--run", f"{batch}-{task}-readings"),
+                     ("infer_mental_states", task, "--ablations", "fitted_gamma", "no_behaviour_as_prior",
+                      "--run", f"{batch}-{task}-inference")):
             say(f"{task} {step[0]} start")
             for attempt in range(1, ATTEMPTS + 1):
                 status, output = wrapper(*step, log=log)

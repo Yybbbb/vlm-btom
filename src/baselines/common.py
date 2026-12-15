@@ -4,6 +4,7 @@ import json
 import math
 import time
 
+from vlmbtom.commands import new_run_name
 from vlmbtom.vlm.client import Picture, option_orders
 
 QUESTIONS = "\n\nParticipants answered these questions about what they saw:\n\n{items}\n\n"
@@ -93,6 +94,18 @@ def check(reply, order, scales):
     if missing:
         raise ValueError(f"no answer for items {missing}")
     return {order[i - 1]: float(value) for i, value in values.items()}
+
+
+def take_run(args):
+    """Return (args without --run NAME, the run name). The name is NAME, else a new one (new_run_name); as in the
+    package's commands, the reply cache answers only a run resumed under its earlier name."""
+    args = list(args)
+    if "--run" not in args:
+        return args, new_run_name()
+    at = args.index("--run")
+    if at + 1 >= len(args) or not args[at + 1].strip() or args[at + 1].startswith("--"):
+        raise SystemExit("--run needs a run name")
+    return args[:at] + args[at + 2:], args[at + 1]
 
 
 def readable(prompt):

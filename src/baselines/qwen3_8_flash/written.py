@@ -11,16 +11,18 @@ SEED_ROUNDS = 6  # seeds tried per run
 ANSWER_TOKENS = 1024  # the reply after any thinking (thinking is not counted in max_tokens)
 
 
-def ask_written(client, prompt, order, scales, run):
+def ask_written(client, prompt, order, scales, run, position):
     """Return (answers, seed, faults): the first validated answers over seeds run, run + RUNS, ... (SEED_ROUNDS seeds,
-    ATTEMPTS validation attempts each), or (None, None, faults). Refusals and other HTTP errors propagate."""
+    ATTEMPTS validation attempts each), or (None, None, faults). Each ask is at position plus its seed and attempt.
+    Refusals and other HTTP errors propagate."""
     faults = []
     for round_ in range(SEED_ROUNDS):
         seed = run + RUNS * round_
         current = prompt
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                reply = client.json(current, seed=seed, max_tokens=ANSWER_TOKENS)
+                reply = client.json(current, position=dict(position, seed=seed, attempt=attempt), seed=seed,
+                                    max_tokens=ANSWER_TOKENS)
                 return check(reply, order, scales), seed, faults
             except TransportFailure as failure:
                 faults.append(f"seed {seed}: transport failure: {failure}")
@@ -40,7 +42,8 @@ def run_written(client, config, data, prefix):
         queries, groups = questions[index]
         prompt, order = written_request(prefix, shown_for(config, trials[index]), queries, groups, run)
         scales = {q["tag"]: (q["min"], q["max"]) for q in queries}
-        answers, seed, faults = ask_written(client, prompt, order, scales, run)
+        position = dict(stage="baseline/written", trial=str(trials[index]["id"]), run=run)
+        answers, seed, faults = ask_written(client, prompt, order, scales, run, position)
         return dict(run=run, seed=seed, items=order, answers=answers, faults=faults)
 
     # Run-major order: a trial's requests are spread out in time, so each finds the trial's long prefix (instructions
