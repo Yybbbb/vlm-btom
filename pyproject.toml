@@ -22,6 +22,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vlmbtom", "src/baselines"]
+# The B1-B4 results and their standalone scripts are data, not part of the package.
+exclude = ["src/baselines/cocomao"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

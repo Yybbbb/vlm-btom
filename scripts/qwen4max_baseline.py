@@ -1,5 +1,5 @@
 """Run the Qwen4-Max VLM-alone baseline (thinking "high", written scores); the implementation is
-src/baselines/qwen4_max/written.py.
+src/baselines/yybbbb/qwen4_max/written.py.
 
 This script only connects: it imports scripts/qwen4max.py first (Qwen4-Max from .env.qwen4max, thinking on at
 "high", requests sent logged to outputs/models/qwen4-max-thinking/usage.jsonl), then runs the command.
@@ -22,7 +22,7 @@ os.environ.setdefault("VLM_CONCURRENCY", os.environ.get("BASELINE_CONCURRENCY", 
 sys.path.insert(0, str(REPO / "scripts"))
 import qwen4max  # noqa: E402,F401  Qwen4-Max, thinking on at "high", usage logged to usage.jsonl; adds src to the path
 
-from baselines.qwen4_max.written import main  # noqa: E402
+from baselines.yybbbb.qwen4_max.written import main  # noqa: E402
 
 if __name__ == "__main__":
     main(sys.argv[1:], script=Path(__file__).resolve(), usage=__doc__)

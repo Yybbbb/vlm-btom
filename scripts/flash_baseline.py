@@ -1,5 +1,5 @@
 """Run the qwen3.8-flash VLM-alone baseline in four settings ({written scores, 0/1 letter probabilities} x {thinking
-off, on}); the implementation is src/baselines/qwen3_8_flash/.
+off, on}); the implementation is src/baselines/yybbbb/qwen3_8_flash/.
 
 This script only connects, before the package is imported:
 - the key and endpoint come from the project's .env (VLM_API_KEY: a Bailian pay-as-you-go key, the one the flash main
@@ -64,7 +64,7 @@ def configure(sends):
 configure(len(sys.argv) > 1 and sys.argv[1] in SENDS)
 sys.path.insert(0, str(REPO / "src"))
 
-from baselines.qwen3_8_flash.runs import main  # noqa: E402
+from baselines.yybbbb.qwen3_8_flash.runs import main  # noqa: E402
 
 if __name__ == "__main__":
     main(sys.argv[1:], script=Path(__file__).resolve(), check_cache=CHECK_CACHE, usage=__doc__)
