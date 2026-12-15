@@ -21,7 +21,7 @@ RESULTS = OUTPUT_ROOT / "baselines" / "qwen3.8-flash"
 USAGE = RESULTS / "usage.jsonl"  # one line per run of a setting on a task: its requests, tokens and time
 LOGS = OUTPUT_ROOT / "logs" / "flash_baseline"
 PILOT_TRIALS = 2
-# yuan per million tokens, the assumption of《VLM-BToM 实验结果》section 3 (cached input billed at 20%)
+# yuan per million tokens (cached input billed at 20%)
 PRICE = dict(input=0.8, cached=0.16, output=2.7)
 MAIN_MODELS = (("main_think", "主模型·开思考", "qwen3.8-flash-thinking"), ("main_nothink", "主模型·不思考", "qwen3.8-flash"))
 

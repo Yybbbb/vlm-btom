@@ -34,17 +34,6 @@ done
 
 试运行时给两个命令相同的 `--trials ID ...`，推断随后读取 `run_task` 为这些试次写入的结果。
 
-## 已保存的运行文件
-
-
-
-| 共享文件夹中的文件 | 本地仓库中的位置 |
-| --- | --- |
-| `README.md` | 共享文件夹说明 |
-| `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
-
-回复缓存 `.cache/vlm_replies.sqlite`（`VLM_CACHE`）保存在本地，只用于续跑崩溃的运行；引入运行名（`--run`）之前存入的回复不会被读到。它从不回答另一次运行或另一个位置的提问，也没有命令重放已存回复。
-
 ## 续跑崩溃的运行 {#resume-a-crashed-run}
 
 | 步骤 | 说明 |

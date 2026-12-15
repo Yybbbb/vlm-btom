@@ -1,6 +1,6 @@
 site_name: VLM-BToM
 site_description: A VLM supplies the parts of a Bayesian theory-of-mind model; code does the inference.
-docs_dir: website          # docs/ holds the proposal archive
+docs_dir: website
 theme:
   name: material
   font: false
@@ -38,7 +38,6 @@ plugins:
           build: true
           nav_translations:
             Overview: 概览
-            Proposal: 项目说明
             Setup: 环境配置
             Running experiments: 运行实验
             Code: 代码
@@ -82,4 +81,3 @@ nav:
           - Render and compare: code/render-and-compare.md
       - Scoring: code/scoring.md
       - VLM client and configuration: code/client.md
-  - Proposal: proposal.md

@@ -34,17 +34,6 @@ The fixed scene readers are a separate command and the model does not use them: 
 
 For a pilot, give both commands the same `--trials ID ...`; inference then reads what `run_task` wrote for those trials.
 
-## Saved runs
-
-
-
-| In the shared folder | In your checkout |
-| --- | --- |
-| `README.md` | Describes the shared folder |
-| `models/<model>/<task>/` | `outputs/models/<model>/<task>/` |
-
-The reply cache, `.cache/vlm_replies.sqlite` (`VLM_CACHE`), is local and only resumes a crashed run; replies stored before runs were named (`--run`) answer nothing. It never answers another run or another position, and no command replays stored replies.
-
 ## Resume a crashed run
 
 | Step | What happens |

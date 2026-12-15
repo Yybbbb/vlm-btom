@@ -1,4 +1,4 @@
-"""Run the ablations of components 4-7 on the main model's saved inference (docs/VLM-BToM_组件4-7消融计划.md).
+"""Run the ablations of components 4-7 on the main model's saved inference.
 
 Each ablation replaces one component and compares two rows that differ in that component alone:
 - prior (component 5): the main model against the same model with the uniform prior, the original papers' prior;

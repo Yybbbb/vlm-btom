@@ -1,4 +1,4 @@
-"""Ablations of components 4-7 (docs/VLM-BToM_组件4-7消融计划.md).
+"""Ablations of components 4-7.
 
 Each ablation starts from the main model (thinking on), replaces one component and compares the two rows, which differ
 in that component alone: components 4 and 5 go back to the original papers' version, component 7 goes to the VLM. The
