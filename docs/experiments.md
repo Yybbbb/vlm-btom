@@ -206,7 +206,7 @@ VLM-BToM predictions vary less across trials than human ratings on every questio
 
 ### 4.3 Fitted likelihood temperature
 
-The fitted γ row chooses γ from {1, 2, 4, 8, 16} for each trial, leaving that trial out. For each trial it takes the γ with the highest mean of 1 − MAE / scale range on the task's other trials, and the smaller γ on ties. It sends no requests. A chosen γ above 1 sharpens the likelihoods. Each cell under "γ chosen" lists γ: number of trials.
+The fitted γ row chooses γ from {1, 2, 4, 8, 16} for each trial, leaving that trial out. For each trial it takes the γ with the highest mean of 1 − MAE / scale range on the task's other trials, and the smaller γ on ties. This is the single temperature that the report fits on held-out data: each trial's γ is chosen on the other trials of its task. On Egg Hunt, Pirates and Wu 1 of Qwen3.8 v2 every trial takes the same γ. It sends no requests. A chosen γ above 1 sharpens the likelihoods. Each cell under "γ chosen" lists γ: number of trials.
 
 | Scope | Qwen3.8 v2: γ chosen | Qwen3.8 v2: r / MAE | Qwen3.8 v1: γ chosen | Qwen3.8 v1: r / MAE | Qwen4 v1: γ chosen | Qwen4 v1: r / MAE |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -217,7 +217,7 @@ The fitted γ row chooses γ from {1, 2, 4, 8, 16} for each trial, leaving that 
 | Baker desires | 2: 39, 4: 34 | 0.78 / 0.65 | 2: 13, 4: 60 | 0.79 / 0.66 | 1: 73 | 0.84 / 0.54 |
 | Baker beliefs | 2: 39, 4: 34 | 0.81 / 0.039 | 2: 13, 4: 60 | 0.86 / 0.035 | 1: 73 | 0.91 / 0.030 |
 
-The report finds that the fitted γ lowers the scale-normalized MAE of Qwen3.8 v2 by 2.6 percentage points without hurting the ordering. MAE falls on all six scopes of Qwen3.8 v2. At two decimals, r falls on Egg Hunt from 0.94 to 0.90 and on Wu 2 from 0.74 to 0.72. It rises on Pirates from 0.85 to 0.86 and on Baker beliefs from 0.77 to 0.81. It holds on Wu 1 and Baker desires. Every trial of Qwen3.8 v2 chooses a γ above 1, which suggests that its written likelihoods are too flat. Qwen4 chooses γ = 1 on all 73 Baker trials, so its Baker likelihoods need no sharpening. On Wu 1, Qwen3.8 v1 and Qwen4 both choose the largest candidate, 16, on all 24 trials. Sharpening does not remove the Egg Hunt offset. The Egg Hunt MAE stays at 20.0 on Qwen3.8 v2, 19.2 on Qwen3.8 v1 and 19.0 on Qwen4.
+The fitted γ lowers the scale-normalized MAE of Qwen3.8 v2 by 2.6 percentage points without hurting the ordering, as the report states. MAE falls on all six scopes of Qwen3.8 v2. The mean r over the six scopes is 0.84 with and without the fitted γ, and r changes by at most 0.04 in any scope. In the v1 run with thinking, the fitted γ changes r by −0.03 to +0.05 per scope. At two decimals, r falls on Egg Hunt from 0.94 to 0.90 and on Wu 2 from 0.74 to 0.72. It rises on Pirates from 0.85 to 0.86 and on Baker beliefs from 0.77 to 0.81. It holds on Wu 1 and Baker desires. Every trial of Qwen3.8 v2 chooses a γ above 1, which suggests that its written likelihoods are too flat. Qwen4 chooses γ = 1 on all 73 Baker trials, so its Baker likelihoods need no sharpening. On Wu 1, Qwen3.8 v1 and Qwen4 both choose the largest candidate, 16, on all 24 trials. Sharpening does not remove the Egg Hunt offset. The Egg Hunt MAE stays at 20.0 on Qwen3.8 v2, 19.2 on Qwen3.8 v1 and 19.0 on Qwen4.
 
 ## 5. Direct querying in detail
 

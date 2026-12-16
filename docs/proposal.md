@@ -99,7 +99,8 @@ The code is [`decision_formats.py`](../src/vlmbtom/ablations_0_3/decision_format
 
 VLM-BToM is evaluated on five classic visual ToM benchmarks with 158 trials and 560 human-rated items in total.
 An item is one question about one trial, and its human value is the mean rating over participants.
-Every run uses all trials of each task, with no split into development and held-out trials.
+Every run uses all trials of each task, with no fixed split into development and held-out trials.
+The fitted temperature γ holds out each trial in turn.
 
 | Benchmark | Source | Task code | Trials | Pictures per trial | Raters per trial | Question and scale |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -172,7 +173,7 @@ Each ablation changes one part of the default configuration and compares the res
 - **Components 4 to 7.** The VLM's states are compared with the original papers' states, its priors with uniform priors, and exact Bayes in code with a posterior written by the VLM.
   The likelihood ablation starts from the original model on ground-truth readings and replaces the planner's likelihood with the VLM's, on Wu and Baker.
   Thinking on against thinking off counts as one more ablation of the whole model.
-- **No new requests.** One row chooses the likelihood temperature γ for each trial from {1, 2, 4, 8, 16} by the MAE on all other trials.
+- **No new requests.** One row fits a single likelihood temperature γ on held-out data: each trial takes the γ from {1, 2, 4, 8, 16} with the lowest MAE on the other trials of its task.
   Another treats readings without behaviour as showing the prior.
 - **Other likelihoods.** On the v1 run without thinking, three other likelihoods replace component 6: a yes or no question per state, five named levels with thinking, and the default likelihood with thinking for component 6 alone.
 
@@ -231,12 +232,14 @@ The commit messages between the two versions list every change.
 | Thinking batch `c03-main-2026-12-06b`, with its rows for single formats | Qwen3.8 | v2 | RQ1 and RQ2, Figures 3, 4a, A1 and A2 |
 | γ fitted on that batch | Qwen3.8 | v2 | RQ1, Figure A2 |
 | `decision_formats`, two samples | Qwen3.8 | v2 | RQ2, Figures 2, 3 and 4a |
-| Ablations of components 0 to 3, including render and compare and the hand-filled readings | Qwen3.8 | v2 | RQ3, Figures 4b and 4c |
+| Hand-filled readings and the spread of single readings, on 30 trials | Qwen3.8 | v2, batch `c03-main-2026-12-06b` | RQ3, Figures 4b and 4c |
+| Render and compare, and the other ablations of components 0 to 3 | Qwen3.8 | v2, run to be confirmed | RQ3 |
 | Failure traces | Qwen3.8 | to be confirmed | RQ4, Figure 5 |
 | B1 to B4 of `src/baselines/cocomao/` | Qwen3.8 | standalone scripts | not used |
 
 The ablations of components 0 to 3 reuse the saved inference of a v2 run.
-Which saved run each of them used is to be confirmed.
+The code of the hand-filled readings names batch `c03-main-2026-12-06b`.
+The code of the other ablations does not record which saved run they used, so that run is to be confirmed.
 The Qwen4 runs left `src/vlmbtom/` unchanged.
 Wrapper scripts changed the model and the request parameters.
 Qwen4 counts thinking inside `max_tokens`, so the wrapper raises every `max_tokens` by 131,072.

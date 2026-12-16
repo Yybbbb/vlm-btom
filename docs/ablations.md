@@ -130,7 +130,7 @@ The expected rating there rises from 53.0 to 70.9, closer to the human mean of 8
 
 ### 3.1 Hand-filled ground-truth readings
 
-Run: v2, a subset of 30 trials with six from each benchmark, drawn with a fixed seed.
+Run: v2, batch `c03-main-2026-12-06b`, a subset of 30 trials with six from each benchmark, drawn with a fixed seed.
 Code: [`hand_filled_readings.py`](../src/vlmbtom/ablations_0_3/hand_filled_readings.py).
 
 The formats the VLM designed for each trial were filled in by hand from the trial's ground truth, one reading per format.
@@ -156,7 +156,7 @@ Each scope rests on six trials, so the per-scope values are uncertain.
 
 ### 3.2 Spread of predictions from single readings
 
-Run: v2, the same 30 trials.
+Run: v2, batch `c03-main-2026-12-06b`, the same 30 trials.
 For each trial and question, each reading gives its own prediction, and the spread is the largest minus the smallest of them.
 The table gives the mean spread in each scope's own units, as plotted in Figure 4c of the report.
 
@@ -169,8 +169,8 @@ The table gives the mean spread in each scope's own units, as plotted in Figure 
 | Baker desires, 1–7 | 0.738 | 1.003 | 1.624 |
 | Baker beliefs, probability | 0.043 | 0.042 | 0.074 |
 
-With the same number of readings, the Qwen3.8 spread exceeds the hand-filled spread in five scopes and is level on Baker beliefs.
-A set of 15 readings has more room to spread than a set of 5, so the first two columns are the fair comparison.
+Against all 15 Qwen3.8 readings, the spread is roughly twice the hand-filled spread, which is the comparison the report makes.
+With the same number of readings on both sides, the Qwen3.8 spread still exceeds the hand-filled spread in five scopes and is level on Baker beliefs.
 The report takes this spread as the motivation for averaging over readings.
 
 ### 3.3 Reweighting readings
@@ -237,7 +237,9 @@ Each state's prior becomes one over the number of states, as in the original pap
 r changes significantly only on Baker beliefs, where the VLM's prior is better.
 On Egg Hunt the VLM gives 40 to 50% of the prior to the level of having seen the prize egg placed.
 Uniform priors lower the Egg Hunt MAE from 20.24 to 4.76.
-The report links this to the upward bias on Egg Hunt that its Figure A1 shows for the v2 run.
+Qwen4 shows the same pattern: uniform priors lower its Egg Hunt MAE from 23.4 to 8.4, as section 7 shows.
+These ablations on both backbones support the report's reading that the upward bias on Egg Hunt in its Figure A1 comes from the VLM's priors.
+Figure A1 shows the v2 run, and no prior ablation was run on v2.
 
 ### 4.3 Likelihood
 
@@ -321,6 +323,8 @@ With thinking on for every request, `joint_percent_thinking` would differ from t
 Each reading's posterior raises the likelihood to the power γ before multiplying by the prior.
 The main model takes γ = 1.
 The ablation `fitted_gamma` lets each trial take the γ in {1, 2, 4, 8, 16} that best fits all other trials by one minus the MAE over the scale range.
+This is the single temperature that the report fits on held-out data: each trial's γ is chosen on the other trials of its task.
+On Egg Hunt, Pirates and Wu 1 every trial takes the same γ, and on Wu 2 and Baker the choice varies across trials.
 Run: v2.
 Cells give r / MAE, and the last column gives γ: number of trials.
 
@@ -336,6 +340,8 @@ Cells give r / MAE, and the last column gives γ: number of trials.
 Every chosen γ is above 1.
 Sharpening the likelihood lowers the MAE in every scope.
 The report finds that fitting γ lowers the mean normalized MAE of Qwen3.8 by 2.6 percentage points without hurting the ordering.
+The mean r over the six scopes is 0.84 with and without the fitted γ, and r changes by at most 0.04 in any scope.
+In the v1 run with thinking, the fitted γ changes r by −0.03 to +0.05 per scope.
 In the v1 run without thinking, fitting γ leaves r about the same except for `yes_no`, whose r falls on Wu 2 from 0.52 to 0.38.
 There it lowers the MAE of `joint_percent_thinking` from 15.6 to 11.8 on Pirates and from 20.7 to 13.0 on Wu 1.
 
@@ -374,6 +380,8 @@ It lowers the MAE on both Baker scopes and raises it on Egg Hunt.
 The Egg Hunt rise matches the prior problem of section 4.2.
 Without thinking, r within the Wu trials where red fails and within those where red succeeds stays near zero, at 0.11 and 0.16 on Wu 1 and −0.07 and 0.07 on Wu 2.
 Thinking on the likelihood step alone recovers most of the drop on Egg Hunt, Pirates, Wu 1 and Wu 2.
+With thinking on this step only, at a budget of 3,000 tokens, r is 0.93, 0.72, 0.86 and 0.62 on these four scopes.
+With thinking off it is 0.83, 0.49, 0.68 and 0.44, and with thinking on every request 0.94, 0.84, 0.90 and 0.72.
 The report takes this to suggest that likelihood evaluation is the step that most needs reasoning.
 
 ## 7. Qwen4
